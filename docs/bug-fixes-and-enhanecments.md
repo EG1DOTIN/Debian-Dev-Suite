@@ -1,6 +1,6 @@
 # Bug Fixes, Enhancements & Optimizations
 
-**Date:** 2026-12-04
+**Release:** `v1.1.0` • **Date:** 2026-12-04
 
 Comprehensive, concise summary of all fixes, security/privacy hardening, rule-compliance upgrades, and performance optimizations applied across **Debian Dev Suite** (organized in execution priority order).
 
