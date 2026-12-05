@@ -20,11 +20,15 @@
 set -u
 
 # Dynamic User & Target Home Lookup (Zero hardcoding, dual-root/user safe)
-TARGET_USER="${SUDO_USER:-${USER:-$(id -un 2>/dev/null || echo '')}}"
+TARGET_USER="${SUDO_USER:-}"
+if [ -z "$TARGET_USER" ] && [ -n "${PKEXEC_UID:-}" ]; then
+    TARGET_USER="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f1 || true)"
+fi
+TARGET_USER="${TARGET_USER:-${USER:-$(id -un 2>/dev/null || echo '')}}"
 if [ -n "$TARGET_USER" ]; then
     TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || echo "${HOME:-/home/$TARGET_USER}")"
 else
-    TARGET_HOME="${HOME:-/home/$USER}"
+    TARGET_HOME="${HOME:-/home/$(id -un)}"
 fi
 
 MOUNT_DIR="$TARGET_HOME/GoogleDrive"
@@ -79,8 +83,11 @@ install_gdrive()
         echo "Please synchronize your time first by running:"
         echo "    sudo ../Setup-Sync-Time/sync-time.sh"
         echo
-        printf "Do you want to continue anyway? [y/N]: "
-        read -r CONTINUE_CHOICE
+        CONTINUE_CHOICE="n"
+        if [ -t 0 ]; then
+            printf "Do you want to continue anyway? [y/N]: "
+            read -r CONTINUE_CHOICE || CONTINUE_CHOICE="n"
+        fi
         case "$CONTINUE_CHOICE" in
             [yY]|[yY][eE][sS])
                 echo "Continuing..."
@@ -111,8 +118,11 @@ install_gdrive()
             echo
             echo "WARNING: 'sudo apt update' reported errors."
             echo "If this was caused by an outdated system clock, ensure time is synced."
-            printf "Try installing packages anyway? [Y/n]: "
-            read -r TRY_APT
+            TRY_APT="y"
+            if [ -t 0 ]; then
+                printf "Try installing packages anyway? [Y/n]: "
+                read -r TRY_APT || TRY_APT="y"
+            fi
             case "$TRY_APT" in
                 [nN]|[nN][oO])
                     echo "Installation aborted."
@@ -137,8 +147,9 @@ install_gdrive()
     mkdir -p "$BIN_DIR"
     mkdir -p "$MOUNT_DIR"
     mkdir -p "$LOG_DIR"
-    if [ "$(id -u 2>/dev/null || echo 1)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
-        chown -R "$TARGET_USER:$TARGET_USER" "$BIN_DIR" "$MOUNT_DIR" "$LOG_DIR" 2>/dev/null || true
+    TARGET_GROUP="$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")"
+    if [ "$(id -u 2>/dev/null || echo 1)" -eq 0 ] && [ -n "${TARGET_USER:-}" ]; then
+        chown -R "$TARGET_USER:$TARGET_GROUP" "$BIN_DIR" "$MOUNT_DIR" "$LOG_DIR" 2>/dev/null || true
     fi
 
     # 4. Google Drive Configuration (rclone config)
@@ -163,8 +174,10 @@ install_gdrive()
     echo " 10. Quit config              -> Type: q"
     echo "--------------------------------------------------"
     echo
-    printf "Press ENTER to start 'rclone config'..."
-    read -r _
+    if [ -t 0 ]; then
+        printf "Press ENTER to start 'rclone config'..."
+        read -r _ || true
+    fi
 
     rclone config
 
@@ -177,12 +190,18 @@ install_gdrive()
     elif [ -n "$CONFIGURED_REMOTES" ]; then
         FIRST_REMOTE=$(echo "$CONFIGURED_REMOTES" | head -n 1 | tr -d ':')
         echo "Found configured remote: '$FIRST_REMOTE'"
-        printf "Use '$FIRST_REMOTE' as your Google Drive remote? [Y/n]: "
-        read -r REMOTE_CHOICE
+        REMOTE_CHOICE="y"
+        if [ -t 0 ]; then
+            printf "Use '$FIRST_REMOTE' as your Google Drive remote? [Y/n]: "
+            read -r REMOTE_CHOICE || REMOTE_CHOICE="y"
+        fi
         case "$REMOTE_CHOICE" in
             [nN]|[nN][oO])
-                printf "Enter the exact remote name you configured: "
-                read -r MANUAL_REMOTE
+                MANUAL_REMOTE="$FIRST_REMOTE"
+                if [ -t 0 ]; then
+                    printf "Enter the exact remote name you configured: "
+                    read -r MANUAL_REMOTE || MANUAL_REMOTE="$FIRST_REMOTE"
+                fi
                 REMOTE_NAME=$(echo "$MANUAL_REMOTE" | tr -d ':')
                 ;;
             *)
@@ -402,8 +421,11 @@ EOF
 
     # 10. Optional system-wide symlink in /usr/local/bin
     echo
-    printf "Do you want to create system-wide shortcuts in /usr/local/bin (requires sudo)? [y/N]: "
-    read -r SYMLINK_CHOICE
+    SYMLINK_CHOICE="n"
+    if [ -t 0 ]; then
+        printf "Do you want to create system-wide shortcuts in /usr/local/bin (requires sudo)? [y/N]: "
+        read -r SYMLINK_CHOICE || SYMLINK_CHOICE="n"
+    fi
     case "$SYMLINK_CHOICE" in
         [yY]|[yY][eE][sS])
             sudo ln -sf "$BIN_DIR/mount-gdrive" /usr/local/bin/mount-gdrive
@@ -423,8 +445,11 @@ EOF
 
     # 11. Optional Autostart Setup
     echo
-    printf "Do you want Google Drive to mount automatically when you log in? [y/N]: "
-    read -r AUTOSTART_CHOICE
+    AUTOSTART_CHOICE="n"
+    if [ -t 0 ]; then
+        printf "Do you want Google Drive to mount automatically when you log in? [y/N]: "
+        read -r AUTOSTART_CHOICE || AUTOSTART_CHOICE="n"
+    fi
     case "$AUTOSTART_CHOICE" in
         [yY]|[yY][eE][sS])
             # antiX Linux autostart (~/.desktop-session/startup)
@@ -549,6 +574,7 @@ uninstall_gdrive()
 
     # 6. Clean ~/.bashrc PATH entry
     if [ -f "$TARGET_HOME/.bashrc" ] && grep -q 'GoogleDrive-Bin' "$TARGET_HOME/.bashrc"; then
+        cp -p "$TARGET_HOME/.bashrc" "$TARGET_HOME/.bashrc.bak.$(date +%F_%H%M%S)"
         sed -i '/GoogleDrive-Bin/d' "$TARGET_HOME/.bashrc" 2>/dev/null || true
         sed -i '/# User bin path for Google Drive scripts/d' "$TARGET_HOME/.bashrc" 2>/dev/null || true
         echo "  [OK] Removed GoogleDrive-Bin from ~/.bashrc PATH."
@@ -557,8 +583,11 @@ uninstall_gdrive()
     # 6. Ask about mount directory ($MOUNT_DIR)
     echo
     if [ -d "$MOUNT_DIR" ]; then
-        printf "Do you want to remove the local mount folder ($MOUNT_DIR)? [y/N]: "
-        read -r REMOVE_MOUNT
+        REMOVE_MOUNT="n"
+        if [ -t 0 ]; then
+            printf "Do you want to remove the local mount folder ($MOUNT_DIR)? [y/N]: "
+            read -r REMOVE_MOUNT || REMOVE_MOUNT="n"
+        fi
         case "$REMOVE_MOUNT" in
             [yY]|[yY][eE][sS])
                 rmdir "$MOUNT_DIR" 2>/dev/null || echo "  (Folder not empty; kept $MOUNT_DIR)"
@@ -573,8 +602,11 @@ uninstall_gdrive()
     # 7. Ask about Rclone configuration
     echo
     if [ -f "$TARGET_HOME/.config/rclone/rclone.conf" ]; then
-        printf "Do you want to delete your Rclone Google Drive credentials configuration? [y/N]: "
-        read -r REMOVE_CONFIG
+        REMOVE_CONFIG="n"
+        if [ -t 0 ]; then
+            printf "Do you want to delete your Rclone Google Drive credentials configuration? [y/N]: "
+            read -r REMOVE_CONFIG || REMOVE_CONFIG="n"
+        fi
         case "$REMOVE_CONFIG" in
             [yY]|[yY][eE][sS])
                 rclone config delete gdrive 2>/dev/null || true
@@ -589,8 +621,11 @@ uninstall_gdrive()
     # 8. Ask about removing system dependencies (rclone, fuse3)
     echo
     echo "--------------------------------------------------"
-    printf "Do you want to uninstall system packages (rclone, fuse3/fuse)? [y/N]: "
-    read -r REMOVE_PACKAGES
+    REMOVE_PACKAGES="n"
+    if [ -t 0 ]; then
+        printf "Do you want to uninstall system packages (rclone, fuse3/fuse)? [y/N]: "
+        read -r REMOVE_PACKAGES || REMOVE_PACKAGES="n"
+    fi
     case "$REMOVE_PACKAGES" in
         [yY]|[yY][eE][sS])
             echo "Removing system packages..."

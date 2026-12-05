@@ -24,13 +24,23 @@
 #   ./setup-md-viewer.sh --help          # Show usage options and examples
 ###############################################################################
 
-set -eu
+set -euo pipefail
+
+# Resolve invoking user & home safely (supports sudo, pkexec, and rootless runs)
+if [ -n "${PKEXEC_UID:-}" ]; then
+    TARGET_USER="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f1 || echo "${SUDO_USER:-${USER:-$(id -un)}}")"
+else
+    TARGET_USER="${SUDO_USER:-${USER:-$(id -un)}}"
+fi
+TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || true)"
+[ -n "$TARGET_HOME" ] || TARGET_HOME="${HOME:-/home/$TARGET_USER}"
 
 VIEWER_BIN="/usr/local/bin/pandoc-md-viewer"
 VIEWER_SYMLINK="/usr/local/bin/md-viewer"
-USER_BIN="$HOME/.local/bin/pandoc-md-viewer"
+USER_BIN="$TARGET_HOME/.local/bin/pandoc-md-viewer"
+USER_SYMLINK="$TARGET_HOME/.local/bin/md-viewer"
 DESKTOP_DIR="/usr/local/share/applications"
-USER_DESKTOP_DIR="$HOME/.local/share/applications"
+USER_DESKTOP_DIR="$TARGET_HOME/.local/share/applications"
 
 show_help() {
     cat << 'EOF'
@@ -99,6 +109,8 @@ show_status() {
     printf "  - Quick Alias        : "
     if [ -x "$VIEWER_SYMLINK" ]; then
         echo "Installed at $VIEWER_SYMLINK ('md-viewer')"
+    elif [ -x "$USER_SYMLINK" ]; then
+        echo "Installed at $USER_SYMLINK ('md-viewer')"
     else
         echo "Not configured"
     fi
@@ -112,8 +124,8 @@ show_status() {
 
     printf "  - File Manager Menu  : "
     FM_FOUND=0
-    for fm_dir in "$HOME/.config/zzzfm" "$HOME/.config/spacefm"; do
-        if [ -d "$fm_dir/scripts/hand_text_markdown" ]; then
+    for fm_dir in "$TARGET_HOME/.config/zzzfm" "$TARGET_HOME/.config/spacefm"; do
+        if [ -f "$fm_dir/scripts/hand_text_markdown/pandoc-md-viewer.desktop" ]; then
             echo "Integrated ($(basename "$fm_dir") -> 'Open with MD-Viewer (Surf)')"
             FM_FOUND=1
             break
@@ -127,17 +139,18 @@ show_status() {
 install_viewer() {
     check_root_or_sudo
 
-    echo "[+] Step 1: Checking and installing dependencies (Pandoc and Surf)..."
+    echo "[+] Step 1: Checking and installing dependencies (Pandoc, Surf, Python 3)..."
     MISSING_PKGS=""
     command -v pandoc >/dev/null 2>&1 || MISSING_PKGS="$MISSING_PKGS pandoc"
     command -v surf >/dev/null 2>&1 || MISSING_PKGS="$MISSING_PKGS surf"
+    command -v python3 >/dev/null 2>&1 || MISSING_PKGS="$MISSING_PKGS python3"
 
     if [ -n "$MISSING_PKGS" ]; then
         echo "    Installing missing packages:$MISSING_PKGS..."
         $SUDO apt update
         $SUDO apt install -y $MISSING_PKGS
     else
-        echo "    [OK] Pandoc and Surf are already installed."
+        echo "    [OK] Pandoc, Surf, and Python 3 are already installed."
     fi
 
     # Choose user-space or system-wide based on execution privilege
@@ -148,7 +161,7 @@ install_viewer() {
         dest_desktop="$DESKTOP_DIR"
     else
         dest_bin="$USER_BIN"
-        dest_link="$HOME/.local/bin/md-viewer"
+        dest_link="$USER_SYMLINK"
         dest_desktop="$USER_DESKTOP_DIR"
         SUDO=""
     fi
@@ -159,7 +172,7 @@ install_viewer() {
     # Generate the launcher script with embedded offline styles, full width layout and dual-mode clipboard
     $SUDO tee "$dest_bin" > /dev/null << 'EOF_LAUNCHER'
 #!/usr/bin/env bash
-set -eu
+set -euo pipefail
 
 if [ $# -lt 1 ] || [ -z "$1" ]; then
     echo "Usage: pandoc-md-viewer <path-to-markdown-file>"
@@ -592,33 +605,41 @@ cat << 'HTML_HEADER' > "$HEADER_FILE"
   }
 </style>
 
-<!-- Mermaid Diagram Support -->
-<script type="module">
-  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs';
-  mermaid.initialize({ 
-    startOnLoad: false, 
-    theme: document.body.classList.contains('light-theme') ? 'default' : 'dark',
-    securityLevel: 'loose'
-  });
-  
+<!-- Mermaid Diagram Support (100% Offline: uses optional local bundle only, zero external network calls) -->
+<script>
   document.addEventListener('DOMContentLoaded', async () => {
+    const localMermaid = window.mermaid;
+    if (!localMermaid) return;
     try {
+      localMermaid.initialize({
+        startOnLoad: false,
+        theme: document.body.classList.contains('light-theme') ? 'default' : 'dark',
+        securityLevel: 'strict'
+      });
       const mermaidPre = document.querySelectorAll('pre.mermaid, pre > code.language-mermaid, div.mermaid');
       for (const el of mermaidPre) {
-        let code = el.innerText || el.textContent;
+        const code = el.innerText || el.textContent;
         const container = document.createElement('div');
         container.className = 'mermaid';
         container.textContent = code.trim();
         const target = el.closest('pre') || el;
         target.parentNode.replaceChild(container, target);
       }
-      await mermaid.run();
+      await localMermaid.run();
     } catch (e) {
       console.warn('Mermaid rendering skipped:', e);
     }
   });
 </script>
 HTML_HEADER
+
+# Support both Pandoc 3+ (--embed-resources) and Pandoc 2.x (--self-contained)
+PANDOC_VER_MAJOR="$(pandoc --version 2>/dev/null | awk 'NR==1{print $2}' | cut -d. -f1 || echo 2)"
+if [ "${PANDOC_VER_MAJOR:-2}" -ge 3 ] 2>/dev/null; then
+    PANDOC_RES_FLAG="--embed-resources"
+else
+    PANDOC_RES_FLAG="--self-contained"
+fi
 
 # Convert Markdown to self-contained HTML (forcing 100% width and no margin constraints)
 pandoc "$REAL_FILE_PATH" -s -o "$TMP_HTML" \
@@ -627,16 +648,16 @@ pandoc "$REAL_FILE_PATH" -s -o "$TMP_HTML" \
   -V margin-left=0 -V margin-right=0 \
   --metadata title="$DOC_NAME" \
   --resource-path="$DOC_DIR" \
-  --embed-resources \
+  "$PANDOC_RES_FLAG" \
   --highlight-style=breezeDark \
   -H "$HEADER_FILE"
 
 # Inject Top Navigation Bar and Interactive Logic into HTML
 python3 - << 'PY_INJECT' "$TMP_HTML" "$DOC_NAME"
-import sys, re
+import sys, re, html
 
 html_path = sys.argv[1]
-doc_name = sys.argv[2]
+doc_name = html.escape(sys.argv[2], quote=True)
 
 with open(html_path, 'r', encoding='utf-8') as f:
     content = f.read()
@@ -680,8 +701,11 @@ navbar_html = f'''
 script_html = '''
 <script>
 (function() {
+  const storageGet = (k, d) => { try { return localStorage.getItem(k) || d; } catch (e) { return d; } };
+  const storageSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+
   // 1. Theme Management (with localStorage persistence)
-  const savedTheme = localStorage.getItem('md_viewer_theme') || 'dark';
+  const savedTheme = storageGet('md_viewer_theme', 'dark');
   if (savedTheme === 'light') {
     document.body.classList.add('light-theme');
   }
@@ -693,11 +717,11 @@ script_html = '''
 
   function toggleTheme() {
     const isLight = document.body.classList.toggle('light-theme');
-    localStorage.setItem('md_viewer_theme', isLight ? 'light' : 'dark');
+    storageSet('md_viewer_theme', isLight ? 'light' : 'dark');
   }
 
   // 2. Width Management (Default: 100% Full window width)
-  const savedWidth = localStorage.getItem('md_viewer_width') || 'full';
+  const savedWidth = storageGet('md_viewer_width', 'full');
   const container = document.querySelector('.container');
   if (savedWidth === 'readable' && container) {
     container.classList.add('readable-width');
@@ -711,7 +735,7 @@ script_html = '''
   function toggleWidth() {
     if (!container) return;
     const isReadable = container.classList.toggle('readable-width');
-    localStorage.setItem('md_viewer_width', isReadable ? 'readable' : 'full');
+    storageSet('md_viewer_width', isReadable ? 'readable' : 'full');
   }
 
   // 3. Keyboard shortcuts modal & key bindings
@@ -731,6 +755,7 @@ script_html = '''
 
   document.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 't' || e.key === 'T') {
       toggleTheme();
     } else if (e.key === 'w' || e.key === 'W') {
@@ -835,15 +860,21 @@ script_html = '''
 '''
 
 # Ensure body has class="markdown-body" and is wrapped in full-width container
-if '<body' in content:
-    content = re.sub(r'<body([^>]*)>', r'<body\1 class="markdown-body">', content, count=1)
-    body_match = re.search(r'<body[^>]*>', content)
-    if body_match:
-        idx = body_match.end()
-        before = content[:idx]
-        after = content[idx:]
-        after = re.sub(r'</body>', r'</div>' + script_html + r'</body>', after, count=1)
-        content = before + navbar_html + '<div class="container">' + after
+body_match = re.search(r'<body([^>]*)>', content, re.IGNORECASE)
+if body_match:
+    attrs = body_match.group(1)
+    if re.search(r'class=(["\'])', attrs, re.IGNORECASE):
+        new_attrs = re.sub(r'class=(["\'])', r'class=\1markdown-body ', attrs, count=1, flags=re.IGNORECASE)
+    else:
+        new_attrs = attrs + ' class="markdown-body"'
+    before = content[:body_match.start()] + f'<body{new_attrs}>'
+    after = content[body_match.end():]
+    close_idx = after.rfind('</body>')
+    if close_idx != -1:
+        after = after[:close_idx] + '</div>' + script_html + after[close_idx:]
+    else:
+        after = after + '</div>' + script_html
+    content = before + navbar_html + '<div class="container">' + after
 
 with open(html_path, 'w', encoding='utf-8') as f:
     f.write(content)
@@ -865,8 +896,16 @@ export G_SLICE=always-malloc
 PREFERRED_BROWSER="${MD_VIEWER_BROWSER:-surf}"
 EXIT_STATUS=0
 
-if command -v "$PREFERRED_BROWSER" >/dev/null 2>&1; then
-    "$PREFERRED_BROWSER" "$TMP_HTML" || EXIT_STATUS=$?
+if [ "$PREFERRED_BROWSER" = "surf" ] && command -v surf >/dev/null 2>&1; then
+    surf "$TMP_HTML" || EXIT_STATUS=$?
+elif command -v "$PREFERRED_BROWSER" >/dev/null 2>&1; then
+    CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/pandoc-md-viewer"
+    mkdir -p "$CACHE_DIR" && chmod 700 "$CACHE_DIR"
+    find "$CACHE_DIR" -maxdepth 1 -type f -name '*.html' -mtime +1 -delete 2>/dev/null || true
+    PERSISTENT_COPY="$(mktemp "$CACHE_DIR/preview_XXXXXX.html")"
+    chmod 600 "$PERSISTENT_COPY"
+    cp -f "$TMP_HTML" "$PERSISTENT_COPY"
+    "$PREFERRED_BROWSER" "$PERSISTENT_COPY" >/dev/null 2>&1 &
 else
     EXIT_STATUS=127
 fi
@@ -885,54 +924,54 @@ if [ "$EXIT_STATUS" -ne 0 ]; then
 
     if [ -n "$FALLBACK" ]; then
         echo "[+] Launching document in fallback browser ($FALLBACK)..."
-        if [ "$FALLBACK" = "xdg-open" ]; then
-            # Persist HTML copy so background browser has time to load before cleanup
-            PERSISTENT_COPY="/tmp/md_preview_$(id -u)_${DOC_NAME}.html"
-            cp -f "$TMP_HTML" "$PERSISTENT_COPY"
-            xdg-open "$PERSISTENT_COPY" >/dev/null 2>&1 &
-        else
-            "$FALLBACK" "$TMP_HTML" || true
-        fi
+        CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/pandoc-md-viewer"
+        mkdir -p "$CACHE_DIR" && chmod 700 "$CACHE_DIR"
+        find "$CACHE_DIR" -maxdepth 1 -type f -name '*.html' -mtime +1 -delete 2>/dev/null || true
+        PERSISTENT_COPY="$(mktemp "$CACHE_DIR/preview_XXXXXX.html")"
+        chmod 600 "$PERSISTENT_COPY"
+        cp -f "$TMP_HTML" "$PERSISTENT_COPY"
+        "$FALLBACK" "$PERSISTENT_COPY" >/dev/null 2>&1 &
     fi
 fi
 EOF_LAUNCHER
 
-    $SUDO chmod +x "$VIEWER_BIN"
+    $SUDO chmod +x "$dest_bin"
 
-    echo "[+] Step 3: Creating convenient symlink $VIEWER_SYMLINK ('md-viewer')..."
-    $SUDO ln -sf "$VIEWER_BIN" "$VIEWER_SYMLINK"
+    echo "[+] Step 3: Creating convenient symlink $dest_link ('md-viewer')..."
+    $SUDO ln -sf "$dest_bin" "$dest_link"
 
     echo "[+] Step 4: Registering Desktop Application & MIME Types as 'MD-Viewer (Surf)'..."
-    $SUDO mkdir -p "$DESKTOP_DIR"
-    $SUDO tee "$DESKTOP_DIR/pandoc-md-viewer.desktop" > /dev/null << EOF_DESKTOP
+    $SUDO mkdir -p "$dest_desktop"
+    $SUDO tee "$dest_desktop/pandoc-md-viewer.desktop" > /dev/null << EOF_DESKTOP
 [Desktop Entry]
 Type=Application
 Name=MD-Viewer (Surf)
 Comment=Fast, beautiful Markdown viewer in Surf browser with Dark/Light modes, copy code buttons & Mermaid support
-Exec=$VIEWER_BIN %f
+Exec=$dest_bin %f
 Icon=text-html
 Terminal=false
 MimeType=text/markdown;text/x-markdown;text/plain;
 Categories=Utility;Viewer;Development;
 EOF_DESKTOP
 
-    # Also register in user desktop dir
-    mkdir -p "$USER_DESKTOP_DIR"
-    cp "$DESKTOP_DIR/pandoc-md-viewer.desktop" "$USER_DESKTOP_DIR/" 2>/dev/null || true
+    if [ "$dest_desktop" != "$USER_DESKTOP_DIR" ]; then
+        mkdir -p "$USER_DESKTOP_DIR"
+        cp -f "$dest_desktop/pandoc-md-viewer.desktop" "$USER_DESKTOP_DIR/" 2>/dev/null || true
+    fi
 
     # Update desktop database
-    $SUDO update-desktop-database "$DESKTOP_DIR" 2>/dev/null || true
+    $SUDO update-desktop-database "$dest_desktop" 2>/dev/null || true
     update-desktop-database "$USER_DESKTOP_DIR" 2>/dev/null || true
 
     echo "[+] Step 5: Integrating with antiX & Debian File Managers (SpaceFM / zzzFM / PCManFM)..."
-    for FM_BASE in "$HOME/.config/zzzfm" "$HOME/.config/spacefm"; do
+    for FM_BASE in "$TARGET_HOME/.config/zzzfm" "$TARGET_HOME/.config/spacefm"; do
         if [ -d "$FM_BASE" ]; then
             RIGHT_CLICK_DIR="$FM_BASE/scripts/hand_text_markdown"
             mkdir -p "$RIGHT_CLICK_DIR"
             cat << EOF_FM > "$RIGHT_CLICK_DIR/pandoc-md-viewer.desktop"
 [Desktop Entry]
 Name=Open with MD-Viewer (Surf)
-Exec=$VIEWER_BIN %f
+Exec=$dest_bin %f
 Icon=text-html
 EOF_FM
             echo "    Integrated right-click action for $(basename "$FM_BASE") ('Open with MD-Viewer (Surf)')."
@@ -950,8 +989,8 @@ EOF_FM
     echo "       Markdown Viewer Installed Successfully!    "
     echo "=================================================="
     echo "  Executables created:"
-    echo "    - $VIEWER_BIN"
-    echo "    - $VIEWER_SYMLINK (quick alias)"
+    echo "    - $dest_bin"
+    echo "    - $dest_link (quick alias)"
     echo
     echo "  Features ready:"
     echo "    [✔] 100% Full-window width layout (Pandoc 36em constraint removed)"
@@ -976,8 +1015,8 @@ uninstall_viewer() {
     echo "=================================================="
 
     echo "[+] Step 1: Removing launcher executables and shortcuts..."
-    $SUDO rm -f "$VIEWER_BIN" "$VIEWER_SYMLINK" "$USER_BIN"
-    echo "    [OK] Removed $VIEWER_BIN and $VIEWER_SYMLINK."
+    $SUDO rm -f "$VIEWER_BIN" "$VIEWER_SYMLINK" "$USER_BIN" "$USER_SYMLINK"
+    echo "    [OK] Removed launcher executables and symlinks."
 
     echo "[+] Step 2: Removing desktop entries..."
     $SUDO rm -f "$DESKTOP_DIR/pandoc-md-viewer.desktop"
@@ -985,7 +1024,7 @@ uninstall_viewer() {
     echo "    [OK] Removed desktop entries."
 
     echo "[+] Step 3: Removing file manager context menus..."
-    for FM_BASE in "$HOME/.config/zzzfm" "$HOME/.config/spacefm"; do
+    for FM_BASE in "$TARGET_HOME/.config/zzzfm" "$TARGET_HOME/.config/spacefm"; do
         rm -f "$FM_BASE/scripts/hand_text_markdown/pandoc-md-viewer.desktop" 2>/dev/null || true
     done
     echo "    [OK] Removed file manager context actions."
@@ -996,8 +1035,11 @@ uninstall_viewer() {
     # Step 4: Interactive Dependency Removal Prompt
     echo
     echo "--------------------------------------------------"
-    printf "Do you want to uninstall system packages (pandoc, surf)? [y/N]: "
-    read -r REMOVE_PACKAGES
+    REMOVE_PACKAGES="n"
+    if [ -t 0 ]; then
+        printf "Do you want to uninstall system packages (pandoc, surf)? [y/N]: "
+        read -r REMOVE_PACKAGES || REMOVE_PACKAGES="n"
+    fi
     case "$REMOVE_PACKAGES" in
         [yY]|[yY][eE][sS])
             echo "Removing pandoc and surf packages via apt..."
@@ -1043,10 +1085,16 @@ case "${1:-}" in
         if [ -f "$1" ]; then
             if [ -x "$VIEWER_BIN" ]; then
                 exec "$VIEWER_BIN" "$1"
+            elif [ -x "$USER_BIN" ]; then
+                exec "$USER_BIN" "$1"
             else
                 echo "[!] Viewer is not yet installed. Installing now..."
                 install_viewer
-                exec "$VIEWER_BIN" "$1"
+                if [ -x "$VIEWER_BIN" ]; then
+                    exec "$VIEWER_BIN" "$1"
+                else
+                    exec "$USER_BIN" "$1"
+                fi
             fi
         else
             echo "[-] Error: Invalid option or file not found: $1"

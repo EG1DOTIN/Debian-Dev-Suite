@@ -22,8 +22,14 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 SUITE_VERSION="$(cat "${REPO_ROOT}/VERSION" 2>/dev/null || cat "${SCRIPT_DIR}/VERSION" 2>/dev/null || echo "1.0.0")"
-TARGET_USER="${SUDO_USER:-$USER}"
-TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || echo "${HOME:-/home/$TARGET_USER}")"
+if [ -n "${PKEXEC_UID:-}" ]; then
+    TARGET_USER="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f1 || echo "${SUDO_USER:-${USER:-$(id -un)}}")"
+else
+    TARGET_USER="${SUDO_USER:-${USER:-$(id -un)}}"
+fi
+TARGET_GROUP="$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")"
+TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || true)"
+[ -n "$TARGET_HOME" ] || TARGET_HOME="${HOME:-/home/$TARGET_USER}"
 VENV_DIR="${REPO_ROOT}/.venv"
 VENV_PYTHON="${VENV_DIR}/bin/python3"
 
@@ -109,7 +115,7 @@ ensure_venv() {
 
     # Fix ownership if running under sudo
     if [ -n "${SUDO_USER:-}" ] && [ "$EUID" -eq 0 ]; then
-        chown -R "$TARGET_USER:$TARGET_USER" "$VENV_DIR" 2>/dev/null || true
+        chown -R "$TARGET_USER:$TARGET_GROUP" "$VENV_DIR" 2>/dev/null || true
     fi
 
     if "$VENV_PYTHON" -c "import PySide6.QtWidgets" >/dev/null 2>&1; then
@@ -159,7 +165,7 @@ check_status() {
     if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
         log_ok "Display Server" "Active display session (${DISPLAY:-${WAYLAND_DISPLAY:-unknown}})"
     else
-        log_warn "Display Server" "No graphical display detected ($DISPLAY empty). GUI requires X11 or Wayland."
+        log_warn "Display Server" "No graphical display detected (DISPLAY unset). GUI requires X11 or Wayland."
     fi
 
     # 5. Desktop Entry & Icon
@@ -204,20 +210,29 @@ do_install() {
         chmod 644 /usr/share/icons/hicolor/scalable/apps/debian-dev-*.svg 2>/dev/null || true
 
         mkdir -p /usr/share/applications
-        sed "s|Exec=debian-dev-manager|Exec=/usr/local/bin/debian-dev-manager|g" "${SCRIPT_DIR}/debian-dev-manager.desktop" > /usr/share/applications/debian-dev-manager.desktop
+        [ -f /usr/share/applications/debian-dev-manager.desktop ] && cp -p /usr/share/applications/debian-dev-manager.desktop "/usr/share/applications/debian-dev-manager.desktop.bak.$(date +%F_%H%M%S)"
+        [ -f /usr/local/bin/debian-dev-manager ] && cp -p /usr/local/bin/debian-dev-manager "/usr/local/bin/debian-dev-manager.bak.$(date +%F_%H%M%S)"
+        python3 - "${SCRIPT_DIR}/debian-dev-manager.desktop" "/usr/share/applications/debian-dev-manager.desktop" "/usr/local/bin/debian-dev-manager" << 'PYEOF'
+import sys
+src, dst, exe = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(src, "r", encoding="utf-8") as f:
+    text = f.read()
+with open(dst, "w", encoding="utf-8") as f:
+    f.write(text.replace("Exec=debian-dev-manager", f"Exec={exe}"))
+PYEOF
         chmod 644 /usr/share/applications/debian-dev-manager.desktop
 
-        cat << 'WRAPPER' > /usr/local/bin/debian-dev-manager
+        cat << WRAPPER > /usr/local/bin/debian-dev-manager
 #!/usr/bin/env bash
-APP_SH="REAL_APP_SH"
-if [ -x "$APP_SH" ]; then
-    exec "$APP_SH" "$@"
+APP_SH="$(printf '%q' "${SCRIPT_DIR}/setup-manager.sh")"
+eval "APP_SH_UNQUOTED=\$APP_SH"
+if [ -x "\$APP_SH_UNQUOTED" ]; then
+    exec "\$APP_SH_UNQUOTED" "\$@"
 else
-    echo "ERROR: Could not locate setup-manager.sh at $APP_SH" >&2
+    echo "ERROR: Could not locate setup-manager.sh at \$APP_SH_UNQUOTED" >&2
     exit 1
 fi
 WRAPPER
-        sed -i "s|REAL_APP_SH|${SCRIPT_DIR}/setup-manager.sh|g" /usr/local/bin/debian-dev-manager
         chmod 755 /usr/local/bin/debian-dev-manager
 
         if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database /usr/share/applications >/dev/null 2>&1 || true; fi
@@ -234,23 +249,33 @@ WRAPPER
         cp -f "${SCRIPT_DIR}/debian-dev-suite.svg" "${user_icon_dir}/debian-dev-manager.svg" 2>/dev/null || true
         chmod 644 "${user_icon_dir}"/debian-dev-*.svg 2>/dev/null || true
 
-        sed "s|Exec=debian-dev-manager|Exec=${user_bin_dir}/debian-dev-manager|g" "${SCRIPT_DIR}/debian-dev-manager.desktop" > "${user_app_dir}/debian-dev-manager.desktop"
+        python3 - "${SCRIPT_DIR}/debian-dev-manager.desktop" "${user_app_dir}/debian-dev-manager.desktop" "${user_bin_dir}/debian-dev-manager" << 'PYEOF'
+import sys
+src, dst, exe = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(src, "r", encoding="utf-8") as f:
+    text = f.read()
+with open(dst, "w", encoding="utf-8") as f:
+    f.write(text.replace("Exec=debian-dev-manager", f"Exec={exe}"))
+PYEOF
         chmod 644 "${user_app_dir}/debian-dev-manager.desktop"
 
-        cat << 'WRAPPER' > "${user_bin_dir}/debian-dev-manager"
+        cat << WRAPPER > "${user_bin_dir}/debian-dev-manager"
 #!/usr/bin/env bash
-APP_SH="REAL_APP_SH"
-if [ -x "$APP_SH" ]; then
-    exec "$APP_SH" "$@"
+APP_SH="$(printf '%q' "${SCRIPT_DIR}/setup-manager.sh")"
+eval "APP_SH_UNQUOTED=\$APP_SH"
+if [ -x "\$APP_SH_UNQUOTED" ]; then
+    exec "\$APP_SH_UNQUOTED" "\$@"
 else
-    echo "ERROR: Could not locate setup-manager.sh at $APP_SH" >&2
+    echo "ERROR: Could not locate setup-manager.sh at \$APP_SH_UNQUOTED" >&2
     exit 1
 fi
 WRAPPER
-        sed -i "s|REAL_APP_SH|${SCRIPT_DIR}/setup-manager.sh|g" "${user_bin_dir}/debian-dev-manager"
         chmod 755 "${user_bin_dir}/debian-dev-manager"
 
         if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database "${user_app_dir}" >/dev/null 2>&1 || true; fi
+        if [[ ":${PATH}:" != *":${user_bin_dir}:"* ]]; then
+            log_warn "PATH Notice" "${user_bin_dir} is not currently in your PATH. Add it to ~/.bashrc to run 'debian-dev-manager' from anywhere."
+        fi
     fi
 
     echo -e "${GREEN}${BOLD}✔ Successfully installed Debian Dev Suite Manager!${RESET}"
@@ -261,15 +286,22 @@ WRAPPER
 do_uninstall() {
     echo -e "${YELLOW}Removing Debian Dev Suite Manager integration...${RESET}"
 
-    rm -f /usr/share/applications/debian-dev-manager.desktop
-    rm -f "${TARGET_HOME}/.local/share/applications/debian-dev-manager.desktop"
-    rm -f /usr/share/icons/hicolor/scalable/apps/debian-dev-manager.svg /usr/share/icons/hicolor/scalable/apps/debian-dev-suite.svg
-    rm -f "${TARGET_HOME}/.local/share/icons/hicolor/scalable/apps/debian-dev-manager.svg" "${TARGET_HOME}/.local/share/icons/hicolor/scalable/apps/debian-dev-suite.svg"
-    rm -f /usr/local/bin/debian-dev-manager
-    rm -f "${TARGET_HOME}/.local/bin/debian-dev-manager"
+    if [ "$EUID" -eq 0 ]; then
+        rm -f /usr/share/applications/debian-dev-manager.desktop
+        rm -f /usr/share/icons/hicolor/scalable/apps/debian-dev-manager.svg /usr/share/icons/hicolor/scalable/apps/debian-dev-suite.svg
+        rm -f /usr/local/bin/debian-dev-manager
+        if command -v update-desktop-database >/dev/null 2>&1; then
+            update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+        fi
+    elif [ -f /usr/share/applications/debian-dev-manager.desktop ] || [ -f /usr/local/bin/debian-dev-manager ]; then
+        log_warn "System Integration" "System-wide files exist in /usr/share or /usr/local/bin; run with sudo to remove them."
+    fi
 
+    rm -f "${TARGET_HOME}/.local/share/applications/debian-dev-manager.desktop"
+    rm -f "${TARGET_HOME}/.local/share/icons/hicolor/scalable/apps/debian-dev-manager.svg" "${TARGET_HOME}/.local/share/icons/hicolor/scalable/apps/debian-dev-suite.svg"
+    rm -f "${TARGET_HOME}/.local/bin/debian-dev-manager"
     if command -v update-desktop-database >/dev/null 2>&1; then
-        update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+        update-desktop-database "${TARGET_HOME}/.local/share/applications" >/dev/null 2>&1 || true
     fi
 
     echo -e "${GREEN}${BOLD}✔ Uninstallation complete. Removed desktop shortcuts and symlinks.${RESET}"
@@ -298,6 +330,7 @@ case "${1:-}" in
         show_help
         ;;
     --launch|-l|launch|"")
+        [ $# -gt 0 ] && shift
         do_launch "$@"
         ;;
     *)

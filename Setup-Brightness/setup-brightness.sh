@@ -31,17 +31,27 @@ ICON_SVG="$SCRIPT_DIR/brightness-controller.svg"
 DESKTOP_SRC="$SCRIPT_DIR/brightness-controller.desktop"
 AUTOSTART_SRC="$SCRIPT_DIR/brightness-restore.desktop"
 
+TARGET_USER="${SUDO_USER:-}"
+if [ -z "$TARGET_USER" ] && [ -n "${PKEXEC_UID:-}" ]; then
+    TARGET_USER="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f1 || true)"
+fi
+TARGET_USER="${TARGET_USER:-${USER:-$(id -un)}}"
+TARGET_GROUP="$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")"
+TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || echo "${HOME:-/home/$TARGET_USER}")"
+
 GLOBAL_BIN="/usr/local/bin/brightness-controller"
 GLOBAL_CLI_BIN="/usr/local/bin/brightness-control"
-USER_BIN="$HOME/.local/bin/brightness-controller"
-USER_CLI_BIN="$HOME/.local/bin/brightness-control"
+USER_BIN="$TARGET_HOME/.local/bin/brightness-controller"
+USER_CLI_BIN="$TARGET_HOME/.local/bin/brightness-control"
 
 GLOBAL_DESKTOP_DIR="/usr/local/share/applications"
-USER_DESKTOP_DIR="$HOME/.local/share/applications"
+USER_DESKTOP_DIR="$TARGET_HOME/.local/share/applications"
 GLOBAL_ICON_DIR="/usr/local/share/icons/hicolor/scalable/apps"
-USER_ICON_DIR="$HOME/.local/share/icons"
-AUTOSTART_DIR="$HOME/.config/autostart"
-CONFIG_DIR="$HOME/.config/brightness-controller"
+USER_ICON_DIR="$TARGET_HOME/.local/share/icons/hicolor/scalable/apps"
+LEGACY_USER_ICON_DIR="$TARGET_HOME/.local/share/icons"
+AUTOSTART_DIR="$TARGET_HOME/.config/autostart"
+CONFIG_DIR="$TARGET_HOME/.config/brightness-controller"
+AUTO_YES=0
 
 # ANSI Colors
 BOLD="\033[1m"
@@ -192,8 +202,8 @@ show_status() {
         print_warn "Hardware Backlight Access: Read-Only (Run ./setup-brightness.sh --fix-permissions to enable)"
     fi
 
-    if [ -d "$HOME/.config/MX-Linux" ]; then
-        if [ -d "$HOME/.config/MX-Linux/MX-Tweak/brightness" ]; then
+    if [ -d "$TARGET_HOME/.config/MX-Linux" ]; then
+        if [ -d "$TARGET_HOME/.config/MX-Linux/MX-Tweak/brightness" ]; then
             print_pass "MX Linux Integration    : Synchronized (~/.config/MX-Linux/MX-Tweak/brightness)"
         else
             print_info "MX Linux Integration    : Available (~/.config/MX-Linux detected)"
@@ -273,9 +283,11 @@ run_tests() {
     # Test 3: Display Name Regex Sanitization
     echo -n "  [Test 3/6] Input Validation: Display name regex sanitization... "
     python3 -c "
-import sys
-sys.path.insert(0, '$SCRIPT_DIR')
-from brightness_controller import DisplayManager, NAME_REGEX
+import importlib.util
+spec = importlib.util.spec_from_file_location('brightness_controller', '$APP_PY')
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+NAME_REGEX = mod.NAME_REGEX
 
 # Valid display names
 assert NAME_REGEX.match('eDP-1')
@@ -286,14 +298,8 @@ assert NAME_REGEX.match('card0-eDP-1')
 # Malicious or injection strings must be rejected
 assert not NAME_REGEX.match('eDP-1; rm -rf /')
 assert not NAME_REGEX.match('eDP-1 && ls')
-assert not NAME_REGEX.match('`whoami`')
+assert not NAME_REGEX.match('\`whoami\`')
 assert not NAME_REGEX.match('HDMI 1')
-" 2>/dev/null || python3 -c "
-import re
-NAME_REGEX = re.compile(r'^[A-Za-z0-9_\-]+$')
-assert NAME_REGEX.match('eDP-1')
-assert NAME_REGEX.match('HDMI-1')
-assert not NAME_REGEX.match('eDP-1; rm -rf /')
 "
     echo -e "${GREEN}PASSED${RESET}"
     TESTS_PASSED=$((TESTS_PASSED + 1))
@@ -301,8 +307,12 @@ assert not NAME_REGEX.match('eDP-1; rm -rf /')
     # Test 4: Safe Brightness Clamping (Screen Blackout Prevention)
     echo -n "  [Test 4/6] Safety: Safe bounds clamping (>= 10% brightness)... "
     python3 -c "
-min_b = 0.10
-max_b = 1.50
+import importlib.util
+spec = importlib.util.spec_from_file_location('brightness_controller', '$APP_PY')
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+min_b = mod.MIN_SOFTWARE_BRIGHTNESS
+max_b = mod.MAX_SOFTWARE_BRIGHTNESS
 clamp = lambda val: max(min_b, min(max_b, float(val)))
 assert clamp(0.0) == 0.10, 'Failed to clamp 0.0 to safe minimum'
 assert clamp(-0.5) == 0.10, 'Failed to clamp negative value'
@@ -315,12 +325,11 @@ assert clamp(0.75) == 0.75, 'Normal value altered'
     # Test 5: Warmth Engine Conversion
     echo -n "  [Test 5/6] Color Science: Warmth-to-RGB gamma algorithm... "
     python3 -c "
-def warmth_to_rgb(warmth_pct):
-    w = max(0, min(100, warmth_pct)) / 100.0
-    r = 1.0
-    g = round(1.0 - (0.26 * w), 3)
-    b = round(1.0 - (0.58 * w), 3)
-    return (r, g, b)
+import importlib.util
+spec = importlib.util.spec_from_file_location('brightness_controller', '$APP_PY')
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+warmth_to_rgb = mod.WarmthEngine.warmth_to_rgb
 
 r0, g0, b0 = warmth_to_rgb(0)
 assert (r0, g0, b0) == (1.0, 1.0, 1.0), 'Daylight must be 1.0:1.0:1.0'
@@ -350,8 +359,6 @@ assert b100 < 0.50, 'High warmth must significantly reduce blue light'
 
 fix_hardware_permissions() {
     print_header "Configuring Hardware Backlight Permissions (antiX / MX Linux / SysVinit)"
-
-    local TARGET_USER="${SUDO_USER:-$USER}"
 
     if ! check_sudo; then
         echo -e "${YELLOW}Root privileges required to configure udev rules and device permissions.${RESET}"
@@ -395,6 +402,7 @@ EOF
     if [ -f "/etc/init.d/brightness" ]; then
         if ! grep -q "chmod 0666 /sys/class/backlight" "/etc/init.d/brightness"; then
             echo "Adding permission restore hook to /etc/init.d/brightness..."
+            $SUDO cp -p "/etc/init.d/brightness" "/etc/init.d/brightness.bak.$(date +%F_%H%M%S)"
             $SUDO sed -i '/restore_brightness/a \    chmod 0666 /sys/class/backlight/*/brightness 2>/dev/null || true' "/etc/init.d/brightness" 2>/dev/null || true
             print_pass "Configured boot persistence in /etc/init.d/brightness"
         else
@@ -409,15 +417,10 @@ EOF
     fi
 
     # 6. MX Linux MX-Tweak directory integration
-    local TARGET_USER_HOME
-    TARGET_USER_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || echo "")"
-    if [ -z "$TARGET_USER_HOME" ]; then
-        TARGET_USER_HOME="${HOME:-/home/$TARGET_USER}"
-    fi
-    local MX_TWEAK_DIR="$TARGET_USER_HOME/.config/MX-Linux/MX-Tweak/brightness"
-    if [ -d "$TARGET_USER_HOME/.config/MX-Linux" ]; then
+    local MX_TWEAK_DIR="$TARGET_HOME/.config/MX-Linux/MX-Tweak/brightness"
+    if [ -d "$TARGET_HOME/.config/MX-Linux" ]; then
         mkdir -p "$MX_TWEAK_DIR" 2>/dev/null || true
-        chown -R "$TARGET_USER:$TARGET_USER" "$TARGET_USER_HOME/.config/MX-Linux" 2>/dev/null || true
+        chown -R "$TARGET_USER:$TARGET_GROUP" "$TARGET_HOME/.config/MX-Linux" 2>/dev/null || true
         print_pass "Verified MX Linux MX-Tweak brightness integration directory"
     fi
 
@@ -478,20 +481,23 @@ install_suite() {
     (cd "$SCRIPT_DIR" && ln -sf "brightness-controller.py" "brightness-controller" 2>/dev/null) || true
     (cd "$SCRIPT_DIR" && ln -sf "brightness-controller.py" "brightness-control" 2>/dev/null) || true
 
-    if mkdir -p "$HOME/.local/bin" 2>/dev/null; then
+    if mkdir -p "$TARGET_HOME/.local/bin" 2>/dev/null; then
         ln -sf "$APP_PY" "$USER_BIN" 2>/dev/null || true
         ln -sf "$APP_PY" "$USER_CLI_BIN" 2>/dev/null || true
+        [ "$(id -u)" -eq 0 ] && chown -h "$TARGET_USER:$TARGET_GROUP" "$USER_BIN" "$USER_CLI_BIN" 2>/dev/null || true
         print_pass "User launchers deployed to $USER_BIN and $USER_CLI_BIN"
 
         # Ensure ~/.local/bin is in ~/.bashrc PATH
-        if [[ ":$PATH:" != *":$HOME/.local/bin:"* ]]; then
-            if ! grep -q 'PATH="$HOME/.local/bin:$PATH"' "$HOME/.bashrc" 2>/dev/null; then
-                echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.bashrc" 2>/dev/null || true
+        if [[ ":$PATH:" != *":$TARGET_HOME/.local/bin:"* ]] && [ -f "$TARGET_HOME/.bashrc" ]; then
+            if ! grep -q 'PATH="$HOME/.local/bin:$PATH"' "$TARGET_HOME/.bashrc" 2>/dev/null; then
+                cp -p "$TARGET_HOME/.bashrc" "$TARGET_HOME/.bashrc.bak.$(date +%F_%H%M%S)" 2>/dev/null || true
+                echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$TARGET_HOME/.bashrc" 2>/dev/null || true
+                [ "$(id -u)" -eq 0 ] && chown "$TARGET_USER:$TARGET_GROUP" "$TARGET_HOME/.bashrc" 2>/dev/null || true
                 print_pass "Appended ~/.local/bin to PATH in ~/.bashrc"
             fi
         fi
     else
-        print_warn "Cannot write to $HOME/.local/bin (sandbox or permissions). Local executable ready at $APP_PY"
+        print_warn "Cannot write to $TARGET_HOME/.local/bin (sandbox or permissions). Local executable ready at $APP_PY"
     fi
 
     # Also install globally if sudo available
@@ -506,7 +512,20 @@ install_suite() {
 
     if mkdir -p "$USER_DESKTOP_DIR" "$USER_ICON_DIR" 2>/dev/null; then
         cp -f "$DESKTOP_SRC" "$USER_DESKTOP_DIR/brightness-controller.desktop" 2>/dev/null || true
+        if ! check_sudo && [ -f "$USER_DESKTOP_DIR/brightness-controller.desktop" ]; then
+            python3 - "$USER_DESKTOP_DIR/brightness-controller.desktop" "$USER_BIN" "$USER_CLI_BIN" << 'PYEOF' || true
+import sys
+path, gui_bin, cli_bin = sys.argv[1:4]
+text = open(path, encoding="utf-8").read()
+text = text.replace("Exec=brightness-controller", f"Exec={gui_bin}")
+text = text.replace("Exec=brightness-control", f"Exec={cli_bin}")
+open(path, "w", encoding="utf-8").write(text)
+PYEOF
+        fi
         cp -f "$ICON_SVG" "$USER_ICON_DIR/brightness-controller.svg" 2>/dev/null || true
+        if [ "$(id -u)" -eq 0 ]; then
+            chown -R "$TARGET_USER:$TARGET_GROUP" "$USER_DESKTOP_DIR/brightness-controller.desktop" "$USER_ICON_DIR/brightness-controller.svg" 2>/dev/null || true
+        fi
         print_pass "User desktop shortcut installed to $USER_DESKTOP_DIR"
     else
         print_warn "Cannot write to $USER_DESKTOP_DIR (sandbox or permissions)."
@@ -525,6 +544,16 @@ install_suite() {
 
     if mkdir -p "$AUTOSTART_DIR" 2>/dev/null; then
         cp -f "$AUTOSTART_SRC" "$AUTOSTART_DIR/brightness-restore.desktop" 2>/dev/null || true
+        if ! check_sudo && [ -f "$AUTOSTART_DIR/brightness-restore.desktop" ]; then
+            python3 - "$AUTOSTART_DIR/brightness-restore.desktop" "$USER_CLI_BIN" << 'PYEOF' || true
+import sys
+path, cli_bin = sys.argv[1:3]
+text = open(path, encoding="utf-8").read()
+text = text.replace("Exec=brightness-control", f"Exec={cli_bin}")
+open(path, "w", encoding="utf-8").write(text)
+PYEOF
+        fi
+        [ "$(id -u)" -eq 0 ] && chown "$TARGET_USER:$TARGET_GROUP" "$AUTOSTART_DIR/brightness-restore.desktop" 2>/dev/null || true
         print_pass "Autostart hook installed to $AUTOSTART_DIR/brightness-restore.desktop"
     else
         print_info "Autostart directory not writable in current environment."
@@ -533,6 +562,7 @@ install_suite() {
     # Step 6: Create default config directory
     mkdir -p "$CONFIG_DIR" 2>/dev/null || true
     chmod 700 "$CONFIG_DIR" 2>/dev/null || true
+    [ "$(id -u)" -eq 0 ] && chown -R "$TARGET_USER:$TARGET_GROUP" "$CONFIG_DIR" 2>/dev/null || true
 
     print_header "Installation Complete!"
     cat << EOF
@@ -561,7 +591,7 @@ uninstall_suite() {
     echo "Removing user shortcuts and executables..."
     rm -f "$USER_BIN" "$USER_CLI_BIN"
     rm -f "$USER_DESKTOP_DIR/brightness-controller.desktop"
-    rm -f "$USER_ICON_DIR/brightness-controller.svg"
+    rm -f "$USER_ICON_DIR/brightness-controller.svg" "$LEGACY_USER_ICON_DIR/brightness-controller.svg"
     rm -f "$AUTOSTART_DIR/brightness-restore.desktop"
     print_pass "Removed user-local links and desktop files."
 
@@ -576,7 +606,12 @@ uninstall_suite() {
     fi
 
     if [ -d "$CONFIG_DIR" ]; then
-        read -r -p "Do you want to delete your saved brightness settings (~/.config/brightness-controller)? [y/N]: " REMOVE_CFG || REMOVE_CFG="n"
+        local REMOVE_CFG="n"
+        if [ "$AUTO_YES" -eq 1 ]; then
+            REMOVE_CFG="y"
+        elif [ -t 0 ]; then
+            read -r -p "Do you want to delete your saved brightness settings (~/.config/brightness-controller)? [y/N]: " REMOVE_CFG || REMOVE_CFG="n"
+        fi
         if [[ "$REMOVE_CFG" =~ ^[Yy]$ ]]; then
             rm -rf "$CONFIG_DIR"
             print_pass "Deleted user configuration."
@@ -597,22 +632,38 @@ if [ $# -eq 0 ]; then
     exit 0
 fi
 
-case "$1" in
-    --install|-i)
-        install_suite
-        ;;
-    --fix-permissions|-p)
-        fix_hardware_permissions
-        ;;
-    --uninstall|-u)
-        uninstall_suite
-        ;;
-    --status|-s)
-        show_status
-        ;;
-    --test|-t)
-        run_tests
-        ;;
+ACTION=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --yes|-y)
+            AUTO_YES=1
+            shift
+            ;;
+        --install|-i)
+            ACTION="install"; shift ;;
+        --fix-permissions|-p)
+            ACTION="fix-permissions"; shift ;;
+        --uninstall|-u)
+            ACTION="uninstall"; shift ;;
+        --status|-s)
+            ACTION="status"; shift ;;
+        --test|-t)
+            ACTION="test"; shift ;;
+        *)
+            if [ -z "$ACTION" ]; then
+                ACTION="$1"
+            fi
+            shift
+            ;;
+    esac
+done
+
+case "$ACTION" in
+    install) install_suite ;;
+    fix-permissions) fix_hardware_permissions ;;
+    uninstall) uninstall_suite ;;
+    status) show_status ;;
+    test) run_tests ;;
     --gui|-g)
         if [ -x "${REPO_ROOT}/.venv/bin/python3" ]; then
             exec "${REPO_ROOT}/.venv/bin/python3" "$APP_PY" --gui
@@ -620,11 +671,11 @@ case "$1" in
             exec "$APP_PY" --gui
         fi
         ;;
-    --help|-h)
+    --help|-h|"")
         show_help
         ;;
     *)
-        echo "[-] Unknown option: $1"
+        echo -e "${RED}Unknown option: $ACTION${RESET}"
         echo "Run './setup-brightness.sh --help' for available options."
         exit 1
         ;;

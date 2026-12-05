@@ -10,18 +10,27 @@
 #   ./setup-LLAMA.CPP.sh --uninstall
 #
 
-set -e
+set -euo pipefail
 
 # ---------------------------------------------------------------------------
-# Paths
+# Dynamic User & Paths (Zero Hardcoding)
 # ---------------------------------------------------------------------------
-LLAMA_DIR="$HOME/llama.cpp"
-MODELS_DIR="$HOME/models"
+TARGET_USER="${SUDO_USER:-}"
+if [ -z "$TARGET_USER" ] && [ -n "${PKEXEC_UID:-}" ]; then
+    TARGET_USER="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f1 || true)"
+fi
+TARGET_USER="${TARGET_USER:-${USER:-$(id -un)}}"
+TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || echo "${HOME:-/home/$TARGET_USER}")"
+
+LLAMA_DIR="$TARGET_HOME/llama.cpp"
+MODELS_DIR="$TARGET_HOME/models"
 SWAPFILE="/swapfile"
 MODEL_FILE="$MODELS_DIR/qwen2.5-0.5b-instruct-q4_k_m.gguf"
 MODEL_URL="https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf"
 
 DEPENDENCIES=(git cmake build-essential curl ca-certificates)
+REMOVE_SAFE_DEPS=(cmake build-essential)
+AUTO_YES=0
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -37,11 +46,18 @@ confirm_prompt() {
     local default="${2:-n}"
     local reply
 
+    if [ "$AUTO_YES" -eq 1 ]; then
+        return 0
+    fi
+    if [ ! -t 0 ]; then
+        [ "$default" = "y" ] && return 0 || return 1
+    fi
+
     if [ "$default" = "y" ]; then
-        read -r -p "$question [Y/n]: " reply
+        read -r -p "$question [Y/n]: " reply || reply="y"
         reply="${reply:-y}"
     else
-        read -r -p "$question [y/N]: " reply
+        read -r -p "$question [y/N]: " reply || reply="n"
         reply="${reply:-n}"
     fi
 
@@ -59,12 +75,36 @@ show_usage() {
     echo
     echo "Options:"
     echo "  --install      Install llama.cpp, dependencies, swap, and download a model"
+    echo "  --status       Display build status, CPU flags, swap space, and local models"
     echo "  --uninstall    Remove llama.cpp, models, and optionally dependencies/swap"
+    echo "  --yes, -y      Skip interactive confirmation prompts"
     echo "  --help, -h     Show this help message"
     echo
     echo "Examples:"
     echo "  $0 --install"
+    echo "  $0 --status"
     echo "  $0 --uninstall"
+}
+
+do_status() {
+    print_separator "llama.cpp Legacy Status"
+    local arch ram_mb swap_mb model_count
+    arch="$(uname -m 2>/dev/null || echo unknown)"
+    ram_mb="$(free -m | awk '/^Mem:/ {print $2}' || echo 0)"
+    swap_mb="$(free -m | awk '/^Swap:/ {print $2}' || echo 0)"
+    echo "Architecture : $arch"
+    echo "Memory       : ${ram_mb} MB RAM | ${swap_mb} MB Swap"
+    if [ -x "$LLAMA_DIR/build/bin/llama-cli" ]; then
+        echo "Binary       : INSTALLED ($LLAMA_DIR/build/bin/llama-cli)"
+    else
+        echo "Binary       : NOT INSTALLED"
+    fi
+    if [ -d "$MODELS_DIR" ]; then
+        model_count="$(find "$MODELS_DIR" -maxdepth 2 -type f -name '*.gguf' 2>/dev/null | wc -l)"
+        echo "Models       : $model_count .gguf file(s) in $MODELS_DIR"
+    else
+        echo "Models       : $MODELS_DIR not found"
+    fi
 }
 
 # ---------------------------------------------------------------------------
@@ -106,6 +146,7 @@ do_install() {
             sudo mkswap "$SWAPFILE"
             sudo swapon "$SWAPFILE"
             if ! grep -q "$SWAPFILE" /etc/fstab; then
+                sudo cp -p /etc/fstab "/etc/fstab.bak.$(date +%F_%H%M%S)"
                 echo "$SWAPFILE none swap sw 0 0" | sudo tee -a /etc/fstab
             fi
             echo "Swap created and enabled successfully."
@@ -118,24 +159,32 @@ do_install() {
 
     # --- Clone / Update ---
     print_separator "Downloading llama.cpp"
-    cd "$HOME"
+    cd "$TARGET_HOME"
 
     if [ -d "$LLAMA_DIR" ]; then
         echo "llama.cpp already exists; updating it..."
         cd "$LLAMA_DIR"
-        git pull
+        git pull --ff-only || true
     else
-        git clone https://github.com/ggml-org/llama.cpp.git
+        git clone https://github.com/ggml-org/llama.cpp.git "$LLAMA_DIR"
         cd "$LLAMA_DIR"
     fi
 
     # --- Configure ---
     print_separator "Configuring llama.cpp for CPU-only use (legacy CPU safe flags)"
+    local host_arch
+    host_arch="$(uname -m 2>/dev/null || echo x86_64)"
+    local -a arch_cmake_flags=()
+    if [ "$host_arch" = "x86_64" ]; then
+        arch_cmake_flags=(
+            "-DCMAKE_C_FLAGS=-march=x86-64 -mtune=generic -mno-sse4.1 -mno-sse4.2 -mno-popcnt"
+            "-DCMAKE_CXX_FLAGS=-march=x86-64 -mtune=generic -mno-sse4.1 -mno-sse4.2 -mno-popcnt"
+        )
+    fi
     cmake -B build \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-        -DCMAKE_C_FLAGS="-march=x86-64 -mtune=generic -mno-sse4.1 -mno-sse4.2 -mno-popcnt" \
-        -DCMAKE_CXX_FLAGS="-march=x86-64 -mtune=generic -mno-sse4.1 -mno-sse4.2 -mno-popcnt" \
+        "${arch_cmake_flags[@]}" \
         -DGGML_NATIVE=OFF \
         -DGGML_SSE42=OFF \
         -DGGML_AVX=OFF \
@@ -176,10 +225,11 @@ do_install() {
     else
         echo "Downloading Qwen2.5-0.5B-Instruct Q4_K_M..."
         echo "This may take several minutes on a slow connection."
-        curl -L -o "$MODEL_FILE" "$MODEL_URL"
-        if [ -f "$MODEL_FILE" ]; then
+        if curl -fSL -o "${MODEL_FILE}.part" "$MODEL_URL" && [ -s "${MODEL_FILE}.part" ]; then
+            mv "${MODEL_FILE}.part" "$MODEL_FILE"
             echo "Model downloaded successfully."
         else
+            rm -f "${MODEL_FILE}.part"
             echo "WARNING: Model download failed. You can download it manually later."
             echo "URL: $MODEL_URL"
             echo "Save to: $MODEL_FILE"
@@ -259,19 +309,6 @@ do_uninstall() {
     fi
     echo
 
-    # --- Launch script ---
-    if [ -f "$HOME/run-small-llm.sh" ]; then
-        echo "Found launch script: $HOME/run-small-llm.sh"
-        if confirm_prompt "Remove the launch script?" "y"; then
-            rm -f "$HOME/run-small-llm.sh"
-            echo "Removed: $HOME/run-small-llm.sh"
-            removed_something=true
-        else
-            echo "Skipped."
-        fi
-    fi
-    echo
-
     # --- Swap file ---
     if [ -f "$SWAPFILE" ]; then
         echo "Found swap file: $SWAPFILE"
@@ -283,9 +320,10 @@ do_uninstall() {
                 sudo swapoff "$SWAPFILE"
             fi
             sudo rm -f "$SWAPFILE"
-            # Remove fstab entry
+            # Remove fstab entry safely with backup
             if grep -q "$SWAPFILE" /etc/fstab 2>/dev/null; then
                 echo "Removing swap entry from /etc/fstab..."
+                sudo cp -p /etc/fstab "/etc/fstab.bak.$(date +%F_%H%M%S)"
                 sudo sed -i "\|$SWAPFILE|d" /etc/fstab
             fi
             echo "Removed: $SWAPFILE"
@@ -299,16 +337,15 @@ do_uninstall() {
     echo
 
     # --- Dependencies ---
-    echo "The following packages were installed as dependencies:"
-    echo "  ${DEPENDENCIES[*]}"
+    echo "Optional build dependencies installed for llama.cpp:"
+    echo "  ${REMOVE_SAFE_DEPS[*]}"
     echo
-    echo "WARNING: Other programs on your system may also use these packages."
-    echo "         Only remove them if you are sure nothing else needs them."
+    echo "NOTE: Core TLS/network utilities (curl, ca-certificates, git) are kept untouched."
     echo
 
-    if confirm_prompt "Remove these dependency packages?" "n"; then
+    if confirm_prompt "Remove build dependency packages (${REMOVE_SAFE_DEPS[*]})?" "n"; then
         echo "Removing packages..."
-        sudo apt remove -y "${DEPENDENCIES[@]}"
+        sudo apt remove -y "${REMOVE_SAFE_DEPS[@]}"
         echo
         if confirm_prompt "Also run 'apt autoremove' to clean up unused packages?" "y"; then
             sudo apt autoremove -y
@@ -333,24 +370,42 @@ do_uninstall() {
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
-case "${1:-}" in
-    --install)
+ACTION=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --yes|-y)
+            AUTO_YES=1
+            shift
+            ;;
+        --install|-i)
+            ACTION="install"; shift ;;
+        --status|-s)
+            ACTION="status"; shift ;;
+        --uninstall|-u)
+            ACTION="uninstall"; shift ;;
+        --help|-h)
+            show_usage; exit 0 ;;
+        *)
+            echo "Error: Unknown option '$1'"
+            echo
+            show_usage
+            exit 1
+            ;;
+    esac
+done
+
+case "$ACTION" in
+    install)
         do_install
         ;;
-    --uninstall)
-        do_uninstall
+    status)
+        do_status
         ;;
-    --help|-h)
-        show_usage
+    uninstall)
+        do_uninstall
         ;;
     "")
         echo "Error: No option specified."
-        echo
-        show_usage
-        exit 1
-        ;;
-    *)
-        echo "Error: Unknown option '$1'"
         echo
         show_usage
         exit 1

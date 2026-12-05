@@ -60,10 +60,16 @@ log_sec()     { printf "${PURPLE}🔒 [SECURITY] %b${RESET}\n" "$*"; }
 log_header()  { printf "\n${BOLD}${BLUE}=== %b ===${RESET}\n" "$*"; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TARGET_USER="${SUDO_USER:-$USER}"
+TARGET_USER="${SUDO_USER:-}"
+if [[ -z "$TARGET_USER" && -n "${PKEXEC_UID:-}" ]]; then
+  TARGET_USER="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f1 || true)"
+fi
+TARGET_USER="${TARGET_USER:-${USER:-$(id -un)}}"
+TARGET_GROUP="$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")"
 TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || echo "${HOME:-/home/$TARGET_USER}")"
 CANONICAL_BASE_DIR="$TARGET_HOME/.local/share/dev-setups/forgejo"
 LEGACY_BASE_DIR="$SCRIPT_DIR/forgejo-data"
+AUTO_YES=false
 
 FORGEJO_DEFAULT_VERSION="16.0.5"
 FORGEJO_VERSION="${FORGEJO_VERSION:-$FORGEJO_DEFAULT_VERSION}"
@@ -297,7 +303,7 @@ generate_app_ini() {
 
   if [[ -f "$APP_INI" ]]; then
     log_warn "Existing configuration found at $APP_INI. Creating backup before overwriting."
-    cp "$APP_INI" "${APP_INI}.backup.$(date +%s)"
+    cp -p "$APP_INI" "${APP_INI}.bak.$(date +%F_%H%M%S)"
   fi
 
   local secret_key internal_token jwt_secret lfs_jwt_secret
@@ -308,10 +314,12 @@ generate_app_ini() {
 
   local protocol="http"
   local cookie_secure="false"
+  local tls_config=""
   if [[ "$ENABLE_TLS" == "true" ]]; then
     protocol="https"
     cookie_secure="true"
     setup_localhost_tls
+    tls_config="$(printf 'CERT_FILE = %s/tls/cert.pem\nKEY_FILE = %s/tls/key.pem' "$CONF_DIR" "$CONF_DIR")"
   fi
 
   cat > "$APP_INI" <<EOF
@@ -323,12 +331,13 @@ generate_app_ini() {
 
 APP_NAME = Localhost Git Forge (Strictly Private)
 RUN_MODE = prod
-RUN_USER = $USER
+RUN_USER = ${TARGET_USER}
 WORK_PATH = $BASE_DIR
 
 [server]
 # --- STRICT NETWORK BINDING ---
 PROTOCOL = ${protocol}
+${tls_config}
 HTTP_ADDR = ${BIND_IP}
 HTTP_PORT = ${HTTP_PORT}
 DOMAIN = ${BIND_IP}
@@ -501,6 +510,11 @@ initialize_admin() {
     fi
   fi
 
+  local web_proto="http"
+  if [[ "$ENABLE_TLS" == "true" ]] || grep -qE '^PROTOCOL\s*=\s*https' "$APP_INI" 2>/dev/null; then
+    web_proto="https"
+  fi
+
   # Record credentials safely
   cat > "$CREDENTIALS_FILE" <<EOF
 # ==============================================================================
@@ -509,7 +523,7 @@ initialize_admin() {
 # RESTRICTED: chmod 600
 # ==============================================================================
 
-Web URL:         http://${BIND_IP}:${HTTP_PORT}/
+Web URL:         ${web_proto}://${BIND_IP}:${HTTP_PORT}/
 Admin Username:  ${ADMIN_USER}
 Admin Password:  ${ADMIN_PASSWORD}
 Admin Email:     ${ADMIN_EMAIL}
@@ -710,7 +724,6 @@ stop_service() {
   if [[ "$ENABLE_SYSTEMD" == "true" ]] && command -v systemctl >/dev/null 2>&1 && [[ -f "$SYSTEMD_SERVICE_FILE" ]]; then
     log_info "Stopping systemd user service..."
     systemctl --user stop forgejo-localhost.service || true
-    systemctl --user disable forgejo-localhost.service 2>/dev/null || true
   fi
 
   if [[ -f "$PID_FILE" ]]; then
@@ -757,7 +770,8 @@ is_running() {
     fi
   fi
 
-  if curl -s -m 1 "http://${BIND_IP}:${HTTP_PORT}/" >/dev/null 2>&1; then
+  if curl -s -m 1 "http://${BIND_IP}:${HTTP_PORT}/" >/dev/null 2>&1 || \
+     curl -s -m 1 -k "https://${BIND_IP}:${HTTP_PORT}/" >/dev/null 2>&1; then
     return 0
   fi
 
@@ -767,6 +781,11 @@ is_running() {
 service_status() {
   log_header "Localhost Forgejo Status"
 
+  local web_proto="http"
+  if [[ "$ENABLE_TLS" == "true" ]] || grep -qE '^PROTOCOL\s*=\s*https' "$APP_INI" 2>/dev/null; then
+    web_proto="https"
+  fi
+
   if is_running; then
     local pid="unknown"
     if [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE" 2>/dev/null || true)" 2>/dev/null; then
@@ -775,12 +794,12 @@ service_status() {
       pid="$(pgrep -f "$BIN_DIR/forgejo web" | head -n1 || echo "active")"
     fi
     log_ok "Service State: RUNNING (PID: $pid)"
-    log_info "Local URL: http://${BIND_IP}:${HTTP_PORT}/"
+    log_info "Local URL: ${web_proto}://${BIND_IP}:${HTTP_PORT}/"
     log_info "Local SSH: ssh://git@${BIND_IP}:${SSH_PORT}/"
 
     # API Version / Health test
     local ver_resp
-    ver_resp="$(curl -s -m 2 "http://${BIND_IP}:${HTTP_PORT}/api/v1/version" 2>/dev/null || echo "{}")"
+    ver_resp="$(curl -s -m 2 -k "${web_proto}://${BIND_IP}:${HTTP_PORT}/api/v1/version" 2>/dev/null || echo "{}")"
     if echo "$ver_resp" | grep -qi "version"; then
       log_info "Forgejo API Version: $ver_resp"
     else
@@ -1013,7 +1032,10 @@ reset_password() {
     log_ok "Password for user '$target_user' successfully reset."
     printf "  Username: %s\n  Password: %s\n" "$target_user" "$new_pass"
     if [[ "$target_user" == "$ADMIN_USER" && -f "$CREDENTIALS_FILE" ]]; then
-      sed -i "s/^Admin Password:.*/Admin Password:  $new_pass/" "$CREDENTIALS_FILE"
+      local tmp_cred="${CREDENTIALS_FILE}.tmp.$$"
+      awk -v new_pass="$new_pass" '/^Admin Password:/{print "Admin Password:  " new_pass; next} {print}' "$CREDENTIALS_FILE" > "$tmp_cred"
+      chmod 600 "$tmp_cred"
+      mv "$tmp_cred" "$CREDENTIALS_FILE"
     fi
   else
     log_err "Failed to reset password for '$target_user'."
@@ -1099,8 +1121,12 @@ create_repo() {
     --config "$APP_INI" \
     --work-path "$BASE_DIR"
 
+  local web_proto="http"
+  if [[ "$ENABLE_TLS" == "true" ]] || grep -qE '^PROTOCOL\s*=\s*https' "$APP_INI" 2>/dev/null; then
+    web_proto="https"
+  fi
   log_ok "Repository '$repo_name' created for owner '$repo_owner'."
-  printf "  Clone URL (HTTP): http://%s:%s/%s/%s.git\n" "$BIND_IP" "$HTTP_PORT" "$repo_owner" "$repo_name"
+  printf "  Clone URL (HTTP): %s://%s:%s/%s/%s.git\n" "$web_proto" "$BIND_IP" "$HTTP_PORT" "$repo_owner" "$repo_name"
   printf "  Clone URL (SSH):  ssh://git@%s:%s/%s/%s.git\n" "$BIND_IP" "$SSH_PORT" "$repo_owner" "$repo_name"
 }
 
@@ -1121,7 +1147,16 @@ create_backup() {
     sqlite3 "$DATA_DIR/forgejo.db" 'PRAGMA wal_checkpoint(TRUNCATE);' 2>/dev/null || true
   fi
 
-  tar -czf "$backup_file" -C "$BASE_DIR" custom data credentials.txt
+  local -a backup_items=()
+  [[ -d "$BASE_DIR/custom" ]] && backup_items+=("custom")
+  [[ -d "$BASE_DIR/data" ]] && backup_items+=("data")
+  [[ -f "$CREDENTIALS_FILE" ]] && backup_items+=("credentials.txt")
+  if [[ ${#backup_items[@]} -eq 0 ]]; then
+    log_err "Nothing to back up under $BASE_DIR."
+    exit 1
+  fi
+
+  tar -czf "$backup_file" -C "$BASE_DIR" "${backup_items[@]}"
   chmod 600 "$backup_file"
 
   local size
@@ -1135,7 +1170,10 @@ restore_backup() {
   local restore_file=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --file) restore_file="$2"; shift 2 ;;
+      --file)
+        restore_file="${2:?--file requires a path}"
+        shift 2
+        ;;
       *) shift 1 ;;
     esac
   done
@@ -1153,8 +1191,10 @@ restore_backup() {
 
   log_info "Extracting backup into $BASE_DIR..."
   tar -xzf "$restore_file" -C "$BASE_DIR"
-  chmod 700 "$DATA_DIR" "$CONF_DIR"
-  chmod 600 "$APP_INI" "$CREDENTIALS_FILE"
+  [[ -d "$DATA_DIR" ]] && chmod 700 "$DATA_DIR"
+  [[ -d "$CONF_DIR" ]] && chmod 700 "$CONF_DIR"
+  [[ -f "$APP_INI" ]] && chmod 600 "$APP_INI"
+  [[ -f "$CREDENTIALS_FILE" ]] && chmod 600 "$CREDENTIALS_FILE"
 
   log_ok "Restore completed successfully."
   log_info "Starting service..."
@@ -1233,7 +1273,15 @@ uninstall_service() {
   printf "including repositories, SQLite databases, secrets, and configurations at:\n"
   printf "  %s\n\n" "$BASE_DIR"
 
-  read -r -p "Type 'DELETE' to confirm uninstallation: " confirm
+  local confirm="n"
+  if [[ "$AUTO_YES" == "true" ]]; then
+    confirm="DELETE"
+  elif [[ -t 0 ]]; then
+    read -r -p "Type 'DELETE' to confirm uninstallation: " confirm || confirm="n"
+  else
+    log_err "Non-interactive shell without --yes; pass -y / --yes to confirm uninstallation."
+    exit 1
+  fi
   if [[ "$confirm" != "DELETE" ]]; then
     log_info "Uninstallation aborted."
     return 0
@@ -1344,28 +1392,47 @@ ${BOLD}EXAMPLES:${RESET}
 
 # --- Command Parser ---
 main() {
-  local cmd="${1:-help}"
-  shift || true
+  local cmd=""
+  local -a sub_args=()
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --port)        HTTP_PORT="$2"; shift 2 ;;
-      --ssh-port)    SSH_PORT="$2"; shift 2 ;;
-      --dir)         BASE_DIR="$2"; shift 2 ;;
-      --admin-user)  ADMIN_USER="$2"; shift 2 ;;
-      --admin-email) ADMIN_EMAIL="$2"; shift 2 ;;
-      --admin-pass)  ADMIN_PASSWORD="$2"; shift 2 ;;
-      --version)     FORGEJO_VERSION="$2"; shift 2 ;;
+      --port)        HTTP_PORT="${2:?--port requires a value}"; shift 2 ;;
+      --ssh-port)    SSH_PORT="${2:?--ssh-port requires a value}"; shift 2 ;;
+      --dir)         BASE_DIR="${2:?--dir requires a value}"; shift 2 ;;
+      --admin-user)  ADMIN_USER="${2:?--admin-user requires a value}"; shift 2 ;;
+      --admin-email) ADMIN_EMAIL="${2:?--admin-email requires a value}"; shift 2 ;;
+      --admin-pass)  ADMIN_PASSWORD="${2:?--admin-pass requires a value}"; shift 2 ;;
+      --version)     FORGEJO_VERSION="${2:?--version requires a value}"; shift 2 ;;
       --enable-tls)  ENABLE_TLS=true; shift 1 ;;
       --systemd)     ENABLE_SYSTEMD=true; shift 1 ;;
-      --mode)        MODE="$2"; shift 2 ;;
+      --mode)        MODE="${2:?--mode requires a value}"; shift 2 ;;
+      --yes|-y)      AUTO_YES=true; shift 1 ;;
       -h|--help)     show_help; exit 0 ;;
+      install|--install|-i|start|--start|stop|--stop|restart|--restart|status|--status|-s|autostart|--autostart|enable-autostart|disable-autostart|audit|--audit|logs|--logs|credentials|--credentials|enable-registration|disable-registration|reset-password|create-user|create-repo|backup|--backup|restore|--restore|uninstall|--uninstall|-u|help)
+        if [[ -z "$cmd" ]]; then
+          cmd="$1"
+          shift 1
+        else
+          sub_args+=("$1")
+          shift 1
+        fi
+        ;;
       *)
-        # Retain positional arguments for subcommands
-        break
+        sub_args+=("$1")
+        shift 1
         ;;
     esac
   done
+
+  if [[ -z "$cmd" ]]; then
+    if [[ ${#sub_args[@]} -gt 0 ]]; then
+      cmd="${sub_args[0]}"
+      sub_args=("${sub_args[@]:1}")
+    else
+      cmd="help"
+    fi
+  fi
 
   # Resolve BASE_DIR if specified as relative path
   if [[ "$BASE_DIR" != /* ]]; then
@@ -1391,7 +1458,7 @@ main() {
     stop|--stop)            stop_service ;;
     restart|--restart)      stop_service; start_service ;;
     status|--status|-s)     service_status ;;
-    autostart|--autostart)  manage_autostart "$@" ;;
+    autostart|--autostart)  manage_autostart "${sub_args[@]}" ;;
     enable-autostart)       manage_autostart enable ;;
     disable-autostart)      manage_autostart disable ;;
     audit|--audit)          run_security_audit ;;
@@ -1399,11 +1466,11 @@ main() {
     credentials|--credentials) show_credentials ;;
     enable-registration)    enable_registration ;;
     disable-registration)   disable_registration ;;
-    reset-password)         reset_password "$@" ;;
-    create-user)            create_user "$@" ;;
-    create-repo)            create_repo "$@" ;;
+    reset-password)         reset_password "${sub_args[@]}" ;;
+    create-user)            create_user "${sub_args[@]}" ;;
+    create-repo)            create_repo "${sub_args[@]}" ;;
     backup|--backup)        create_backup ;;
-    restore|--restore)      restore_backup "$@" ;;
+    restore|--restore)      restore_backup "${sub_args[@]}" ;;
     uninstall|--uninstall|-u) uninstall_service ;;
     help|-h|--help)         show_help ;;
     *)

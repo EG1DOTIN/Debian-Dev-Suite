@@ -25,15 +25,15 @@
 #   ./setup-dev-tools.sh --help          # Show help
 #
 
-set -e
+set -euo pipefail
 
 # ---------------------------------------------------------------------------
 # Security & Least-Privilege Guardrail
 # ---------------------------------------------------------------------------
 # Developer runtimes (uv, fnm, lazygit, eza, zoxide) belong strictly in user-space
-# (~/.local/bin). Never run this script directly as root; the script will prompt
-# for sudo permission only when installing system-level APT packages.
-if [ "$EUID" -eq 0 ] && [ -z "${SUDO_USER:-}" ]; then
+# (~/.local/bin). Never run this script directly as pure root; the script will
+# request sudo permission only when installing system-level APT packages.
+if [ "${EUID:-$(id -u)}" -eq 0 ] && [ -z "${SUDO_USER:-}" ] && [ -z "${PKEXEC_UID:-}" ]; then
     echo -e "\033[0;31m✖ [SECURITY ERROR] Do not run this script directly as root!\033[0m"
     echo "  Developer runtimes must be owned and run by your regular user account."
     echo "  Please run: ./setup-dev-tools.sh"
@@ -55,23 +55,42 @@ RESET="\033[0m"
 # ---------------------------------------------------------------------------
 # Resolve Real User and Home Directory (Works seamlessly under root/sudo or normal user)
 # ---------------------------------------------------------------------------
-if [ "$EUID" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
+if [ "${EUID:-$(id -u)}" -eq 0 ] && [ -n "${PKEXEC_UID:-}" ]; then
+    TARGET_USER="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f1 || echo "${SUDO_USER:-${USER:-$(id -un)}}")"
+elif [ "${EUID:-$(id -u)}" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
     TARGET_USER="$SUDO_USER"
 else
     TARGET_USER="${USER:-$(id -un)}"
 fi
 
-TARGET_HOME=$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6)
-[ -z "$TARGET_HOME" ] && TARGET_HOME="$HOME"
+TARGET_GROUP="$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")"
+TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || true)"
+[ -n "$TARGET_HOME" ] || TARGET_HOME="${HOME:-/home/$TARGET_USER}"
 
 LOCAL_BIN="${TARGET_HOME}/.local/bin"
 BASHRC="${TARGET_HOME}/.bashrc"
 ENV_MARKER_START="# >>> Debian-Dev-Suite: Dev-Tools >>>"
 ENV_MARKER_END="# <<< Debian-Dev-Suite: Dev-Tools <<<"
+ASSUME_YES=false
+
+run_as_target_user() {
+    if [ "${EUID:-$(id -u)}" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
+        sudo -u "$TARGET_USER" env HOME="$TARGET_HOME" "$@"
+    else
+        env HOME="$TARGET_HOME" "$@"
+    fi
+}
+
+fix_user_ownership() {
+    if [ "${EUID:-$(id -u)}" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
+        chown -R "${TARGET_USER}:${TARGET_GROUP}" "${LOCAL_BIN}" "${TARGET_HOME}/.local" 2>/dev/null || true
+        [ -f "$BASHRC" ] && chown "${TARGET_USER}:${TARGET_GROUP}" "$BASHRC" 2>/dev/null || true
+    fi
+}
 
 mkdir -p "$LOCAL_BIN" 2>/dev/null || true
-if [ "$EUID" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
-    chown "${TARGET_USER}:${TARGET_USER}" "$LOCAL_BIN" 2>/dev/null || true
+if [ "${EUID:-$(id -u)}" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
+    chown "${TARGET_USER}:${TARGET_GROUP}" "${TARGET_HOME}/.local" "$LOCAL_BIN" 2>/dev/null || true
 fi
 
 # ---------------------------------------------------------------------------
@@ -124,13 +143,20 @@ confirm_prompt() {
     local default="${2:-n}"
     local reply
 
+    if [ "$ASSUME_YES" = true ]; then
+        return 0
+    fi
+    if [ ! -t 0 ]; then
+        [ "$default" = "y" ] && return 0 || return 1
+    fi
+
     if [ "$default" = "y" ]; then
         echo -en "${BOLD}$prompt [Y/n]: ${RESET}"
-        read -r reply
+        read -r reply || reply="y"
         reply="${reply:-y}"
     else
         echo -en "${BOLD}$prompt [y/N]: ${RESET}"
-        read -r reply
+        read -r reply || reply="n"
         reply="${reply:-n}"
     fi
 
@@ -157,10 +183,17 @@ detect_arch() {
 install_cli_powertools() {
     print_section "[1/5] Installing Modern CLI PowerTools (ripgrep, fzf, bat, eza, zoxide)"
 
-    print_info "Installing core packages from Debian repositories..."
-    request_sudo_permission "CLI utilities (ripgrep, fzf, bat)"
-    sudo apt update -y
-    sudo apt install -y ripgrep fzf bat curl ca-certificates jq
+    print_info "Checking core packages from Debian repositories..."
+    local cli_pkgs=(ripgrep fzf bat curl ca-certificates jq)
+    local missing_cli=()
+    for p in "${cli_pkgs[@]}"; do
+        dpkg -s "$p" >/dev/null 2>&1 || missing_cli+=("$p")
+    done
+    if [ "${#missing_cli[@]}" -gt 0 ]; then
+        request_sudo_permission "CLI utilities (${missing_cli[*]})"
+        sudo apt update -y
+        sudo apt install -y "${missing_cli[@]}"
+    fi
 
     # Handle batcat -> bat symlink on Debian/Ubuntu
     if command -v batcat >/dev/null 2>&1 && [ ! -e "$LOCAL_BIN/bat" ]; then
@@ -169,33 +202,40 @@ install_cli_powertools() {
     fi
 
     # Install eza (modern fast ls in Rust)
-    if ! command -v eza >/dev/null 2>&1; then
+    if ! command -v eza >/dev/null 2>&1 && [ ! -x "$LOCAL_BIN/eza" ]; then
         print_info "Installing eza (modern Rust alternative to ls)..."
-        # Download latest release static binary from GitHub
         detect_arch
-        local eza_tar="/tmp/eza.tar.gz"
+        local eza_tmp
+        eza_tmp="$(mktemp -d)"
+        local eza_tar="${eza_tmp}/eza.tar.gz"
         local eza_url="https://github.com/eza-community/eza/releases/latest/download/eza_${ARCH}-unknown-linux-gnu.tar.gz"
         if [ "$ARCH" = "armv7" ]; then
             eza_url="https://github.com/eza-community/eza/releases/latest/download/eza_arm-unknown-linux-gnueabihf.tar.gz"
         fi
 
-        if curl -sL "$eza_url" -o "$eza_tar" 2>/dev/null; then
-            tar -xzf "$eza_tar" -C "$LOCAL_BIN" 2>/dev/null || true
-            chmod +x "$LOCAL_BIN/eza" 2>/dev/null || true
-            rm -f "$eza_tar"
+        if curl -fsSL "$eza_url" -o "$eza_tar" && tar -xzf "$eza_tar" -C "$LOCAL_BIN"; then
+            chmod +x "$LOCAL_BIN/eza"
             print_success "Installed eza binary to $LOCAL_BIN/eza"
         else
             print_warning "Direct binary download of eza failed; skipping eza."
         fi
+        rm -rf "$eza_tmp"
     else
         print_success "eza is already installed."
     fi
 
     # Install zoxide (smart cd directory jumper)
-    if ! command -v zoxide >/dev/null 2>&1; then
+    if ! command -v zoxide >/dev/null 2>&1 && [ ! -x "$LOCAL_BIN/zoxide" ]; then
         print_info "Installing zoxide (smart directory jumping)..."
-        curl -sSfL https://raw.githubusercontent.com/ajeetdsouza/zoxide/main/install.sh | sh
-        print_success "Installed zoxide to $LOCAL_BIN/zoxide"
+        local zox_tmp
+        zox_tmp="$(mktemp -d)"
+        if curl -fsSL "https://raw.githubusercontent.com/ajeetdsouza/zoxide/main/install.sh" -o "${zox_tmp}/install.sh"; then
+            run_as_target_user sh "${zox_tmp}/install.sh"
+            print_success "Installed zoxide to $LOCAL_BIN/zoxide"
+        else
+            print_warning "Failed to download zoxide installer; skipping zoxide."
+        fi
+        rm -rf "$zox_tmp"
     else
         print_success "zoxide is already installed."
     fi
@@ -216,7 +256,7 @@ install_git_tools() {
     fi
 
     # Install LazyGit
-    if ! command -v lazygit >/dev/null 2>&1; then
+    if ! command -v lazygit >/dev/null 2>&1 && [ ! -x "$LOCAL_BIN/lazygit" ]; then
         print_info "Installing LazyGit (terminal UI for Git in Go)..."
         detect_arch
         local lg_arch="x86_64"
@@ -224,31 +264,35 @@ install_git_tools() {
         if [ "$ARCH" = "armv7" ]; then lg_arch="armv6"; fi
 
         local lg_version
-        lg_version=$(curl -s "https://api.github.com/repos/jesseduffield/lazygit/releases/latest" | grep -Po '"tag_name": *"v\K[^"]*' || echo "0.44.1")
+        lg_version=$(curl -fsS "https://api.github.com/repos/jesseduffield/lazygit/releases/latest" 2>/dev/null | grep -Po '"tag_name": *"v\K[^"]*' || echo "0.44.1")
         local lg_url="https://github.com/jesseduffield/lazygit/releases/download/v${lg_version}/lazygit_${lg_version}_Linux_${lg_arch}.tar.gz"
 
-        local lg_tar="/tmp/lazygit.tar.gz"
-        curl -sL "$lg_url" -o "$lg_tar"
-        tar -xzf "$lg_tar" -C /tmp lazygit
-        mv /tmp/lazygit "$LOCAL_BIN/lazygit"
-        chmod +x "$LOCAL_BIN/lazygit"
-        rm -f "$lg_tar"
-        print_success "Installed LazyGit v${lg_version} to $LOCAL_BIN/lazygit"
+        local lg_tmp
+        lg_tmp="$(mktemp -d)"
+        local lg_tar="${lg_tmp}/lazygit.tar.gz"
+        if curl -fsSL "$lg_url" -o "$lg_tar" && tar -xzf "$lg_tar" -C "$lg_tmp" lazygit; then
+            mv "${lg_tmp}/lazygit" "$LOCAL_BIN/lazygit"
+            chmod +x "$LOCAL_BIN/lazygit"
+            print_success "Installed LazyGit v${lg_version} to $LOCAL_BIN/lazygit"
+        else
+            print_warning "Failed to download LazyGit; skipping."
+        fi
+        rm -rf "$lg_tmp"
     else
         print_success "LazyGit is already installed."
     fi
 
-    # Configure helpful, safe Git defaults (if user doesn't already have them)
+    # Configure helpful, safe Git defaults (scoped to TARGET_USER/TARGET_HOME)
     print_info "Configuring sensible Git defaults (safe directory, main branch, color UI)..."
-    git config --global init.defaultBranch main 2>/dev/null || true
-    git config --global color.ui auto 2>/dev/null || true
-    git config --global core.autocrlf input 2>/dev/null || true
+    run_as_target_user git config --global init.defaultBranch main 2>/dev/null || true
+    run_as_target_user git config --global color.ui auto 2>/dev/null || true
+    run_as_target_user git config --global core.autocrlf input 2>/dev/null || true
 
     # Useful git aliases
-    git config --global alias.st "status -s" 2>/dev/null || true
-    git config --global alias.lg "log --oneline --graph --decorate -n 15" 2>/dev/null || true
-    git config --global alias.br "branch" 2>/dev/null || true
-    git config --global alias.ci "commit" 2>/dev/null || true
+    run_as_target_user git config --global alias.st "status -s" 2>/dev/null || true
+    run_as_target_user git config --global alias.lg "log --oneline --graph --decorate -n 15" 2>/dev/null || true
+    run_as_target_user git config --global alias.br "branch" 2>/dev/null || true
+    run_as_target_user git config --global alias.ci "commit" 2>/dev/null || true
 
     print_success "Git & LazyGit setup complete!"
 }
@@ -271,14 +315,16 @@ install_dev_runtimes() {
     # Python: uv (100% User-Space Astral package & virtualenv manager - ZERO root privileges)
     if ! command -v uv >/dev/null 2>&1 && [ ! -x "$LOCAL_BIN/uv" ]; then
         print_info "Installing uv in user-space ($LOCAL_BIN/uv; 0 root privileges)..."
-        export UV_INSTALL_DIR="$LOCAL_BIN"
-        export CARGO_DIST_FORCE_INSTALL_DIR="$LOCAL_BIN"
-        if [ "$EUID" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
-            sudo -u "$TARGET_USER" env HOME="$TARGET_HOME" UV_INSTALL_DIR="$LOCAL_BIN" curl -LsSf https://astral.sh/uv/install.sh | sh
+        local uv_tmp
+        uv_tmp="$(mktemp -d)"
+        if curl -LsSf "https://astral.sh/uv/install.sh" -o "${uv_tmp}/install.sh"; then
+            chmod 644 "${uv_tmp}/install.sh"
+            run_as_target_user UV_INSTALL_DIR="$LOCAL_BIN" CARGO_DIST_FORCE_INSTALL_DIR="$LOCAL_BIN" UV_NO_MODIFY_PATH=1 sh "${uv_tmp}/install.sh"
+            chmod +x "$LOCAL_BIN/uv" "$LOCAL_BIN/uvx" 2>/dev/null || true
         else
-            curl -LsSf https://astral.sh/uv/install.sh | sh
+            print_warning "Failed to download uv installer."
         fi
-        chmod +x "$LOCAL_BIN/uv" "$LOCAL_BIN/uvx" 2>/dev/null || true
+        rm -rf "$uv_tmp"
     fi
 
     # Verify strictly user-space installation (never touches /usr/local/bin)
@@ -293,11 +339,15 @@ install_dev_runtimes() {
     # Node.js: fnm (Fast Node Manager in Rust)
     if ! command -v fnm >/dev/null 2>&1 && [ ! -x "$LOCAL_BIN/fnm" ]; then
         print_info "Installing fnm (Fast Node Manager in Rust; replaces nvm)..."
-        if [ "$EUID" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
-            sudo -u "$TARGET_USER" env HOME="$TARGET_HOME" curl -fsSL https://fnm.vercel.app/install | bash -s -- --skip-shell
+        local fnm_tmp
+        fnm_tmp="$(mktemp -d)"
+        if curl -fsSL "https://fnm.vercel.app/install" -o "${fnm_tmp}/install.sh"; then
+            chmod 644 "${fnm_tmp}/install.sh"
+            run_as_target_user bash "${fnm_tmp}/install.sh" --skip-shell
         else
-            curl -fsSL https://fnm.vercel.app/install | bash -s -- --skip-shell
+            print_warning "Failed to download fnm installer."
         fi
+        rm -rf "$fnm_tmp"
         if [ -f "$TARGET_HOME/.local/share/fnm/fnm" ] && [ ! -e "$LOCAL_BIN/fnm" ]; then
             ln -s "$TARGET_HOME/.local/share/fnm/fnm" "$LOCAL_BIN/fnm"
         fi
@@ -316,12 +366,15 @@ install_dev_runtimes() {
 install_containers() {
     print_section "[4/5] Installing Lightweight Containers (Docker Engine & lazydocker)"
 
-    echo "Select container engine:"
-    echo "  [1] Docker Engine (Standard Docker CE without Docker Desktop bloat)"
-    echo "  [2] Podman (Rootless, daemonless alternative)"
-    echo -en "${BOLD}Choose [1-2, Default: 1]: ${RESET}"
-    read -r c_choice
-    c_choice="${c_choice:-1}"
+    local c_choice="1"
+    if [ "$ASSUME_YES" = false ] && [ -t 0 ]; then
+        echo "Select container engine:"
+        echo "  [1] Docker Engine (Standard Docker CE without Docker Desktop bloat)"
+        echo "  [2] Podman (Rootless, daemonless alternative)"
+        echo -en "${BOLD}Choose [1-2, Default: 1]: ${RESET}"
+        read -r c_choice || c_choice="1"
+        c_choice="${c_choice:-1}"
+    fi
 
     if [ "$c_choice" = "2" ]; then
         print_info "Installing Podman..."
@@ -331,16 +384,16 @@ install_containers() {
     else
         print_info "Installing Docker Engine and CLI from Debian repositories..."
         request_sudo_permission "Docker Engine & CLI (docker.io, docker-cli)"
-        local docker_pkgs="docker.io containerd"
+        local docker_pkgs=(docker.io containerd)
         if apt-cache show docker-cli >/dev/null 2>&1; then
-            docker_pkgs="docker.io docker-cli containerd"
+            docker_pkgs=(docker.io docker-cli containerd)
         fi
         if apt-cache show docker-compose >/dev/null 2>&1; then
-            docker_pkgs="$docker_pkgs docker-compose"
+            docker_pkgs+=(docker-compose)
         elif apt-cache show docker-compose-v2 >/dev/null 2>&1; then
-            docker_pkgs="$docker_pkgs docker-compose-v2"
+            docker_pkgs+=(docker-compose-v2)
         fi
-        sudo apt install -y $docker_pkgs
+        sudo apt install -y "${docker_pkgs[@]}"
 
         # Add target user to docker group
         if ! id -nG "$TARGET_USER" 2>/dev/null | grep -qw "docker"; then
@@ -350,18 +403,21 @@ install_containers() {
         fi
 
         # Service handling for both systemd and SysVinit (MX Linux & antiX support)
-        if command -v systemctl >/dev/null 2>&1 && systemctl is-system-running 2>/dev/null | grep -qE "running|degraded"; then
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
             print_info "Configuring Docker service with systemd..."
             sudo systemctl enable --now docker || true
         elif [ -x /etc/init.d/docker ]; then
             print_info "Configuring Docker service with SysVinit..."
+            if command -v update-rc.d >/dev/null 2>&1; then
+                sudo update-rc.d docker defaults >/dev/null 2>&1 || true
+            fi
             sudo service docker start || true
         fi
         print_success "Docker Engine installed and configured!"
     fi
 
     # Install lazydocker (Terminal UI for Docker in Go)
-    if ! command -v lazydocker >/dev/null 2>&1; then
+    if ! command -v lazydocker >/dev/null 2>&1 && [ ! -x "$LOCAL_BIN/lazydocker" ]; then
         print_info "Installing lazydocker TUI..."
         detect_arch
         local ld_arch="x86_64"
@@ -369,16 +425,20 @@ install_containers() {
         if [ "$ARCH" = "armv7" ]; then ld_arch="armv6"; fi
 
         local ld_version
-        ld_version=$(curl -s "https://api.github.com/repos/jesseduffield/lazydocker/releases/latest" | grep -Po '"tag_name": *"v\K[^"]*' || echo "0.23.3")
+        ld_version=$(curl -fsS "https://api.github.com/repos/jesseduffield/lazydocker/releases/latest" 2>/dev/null | grep -Po '"tag_name": *"v\K[^"]*' || echo "0.23.3")
         local ld_url="https://github.com/jesseduffield/lazydocker/releases/download/v${ld_version}/lazydocker_${ld_version}_Linux_${ld_arch}.tar.gz"
 
-        local ld_tar="/tmp/lazydocker.tar.gz"
-        curl -sL "$ld_url" -o "$ld_tar"
-        tar -xzf "$ld_tar" -C /tmp lazydocker
-        mv /tmp/lazydocker "$LOCAL_BIN/lazydocker"
-        chmod +x "$LOCAL_BIN/lazydocker"
-        rm -f "$ld_tar"
-        print_success "Installed lazydocker to $LOCAL_BIN/lazydocker"
+        local ld_tmp
+        ld_tmp="$(mktemp -d)"
+        local ld_tar="${ld_tmp}/lazydocker.tar.gz"
+        if curl -fsSL "$ld_url" -o "$ld_tar" && tar -xzf "$ld_tar" -C "$ld_tmp" lazydocker; then
+            mv "${ld_tmp}/lazydocker" "$LOCAL_BIN/lazydocker"
+            chmod +x "$LOCAL_BIN/lazydocker"
+            print_success "Installed lazydocker to $LOCAL_BIN/lazydocker"
+        else
+            print_warning "Failed to download lazydocker; skipping."
+        fi
+        rm -rf "$ld_tmp"
     else
         print_success "lazydocker is already installed."
     fi
@@ -409,7 +469,7 @@ install_local_ai_copilot() {
 #   - Shell command generation: ai -c "find files larger than 50MB"
 #
 
-set -e
+set -euo pipefail
 
 SERVER_URL="${LLAMA_SERVER_URL:-http://127.0.0.1:8080/v1/chat/completions}"
 TIMEOUT="${AI_TIMEOUT:-60}"
@@ -554,6 +614,10 @@ EOF
 configure_shell_environment() {
     print_section "Configuring Shell Environment (~/.bashrc)"
 
+    if [ -f "$BASHRC" ]; then
+        cp -p "$BASHRC" "${BASHRC}.bak.$(date +%F_%H%M%S)"
+    fi
+
     # Remove existing block if present (both modern and legacy markers)
     if grep -q -E "# >>> Debian-Dev-(Suite|Setup): Dev-Tools >>>" "$BASHRC" 2>/dev/null; then
         sed -i -E "/# >>> Debian-Dev-(Suite|Setup): Dev-Tools >>>/,/# <<< Debian-Dev-(Suite|Setup): Dev-Tools <<</d" "$BASHRC"
@@ -608,14 +672,14 @@ do_status() {
     echo -e "${BOLD}1. CLI PowerTools:${RESET}"
     echo "  - ripgrep (rg) : $(command -v rg 2>/dev/null || echo 'Not installed')"
     echo "  - fzf          : $(command -v fzf 2>/dev/null || echo 'Not installed')"
-    echo "  - bat          : $(command -v bat 2>/dev/null || command -v batcat 2>/dev/null || echo 'Not installed')"
-    echo "  - eza          : $(command -v eza 2>/dev/null || echo 'Not installed')"
-    echo "  - zoxide       : $(command -v zoxide 2>/dev/null || echo 'Not installed')"
+    echo "  - bat          : $(command -v bat 2>/dev/null || command -v batcat 2>/dev/null || ([ -x "$LOCAL_BIN/bat" ] && echo "$LOCAL_BIN/bat") || echo 'Not installed')"
+    echo "  - eza          : $(command -v eza 2>/dev/null || ([ -x "$LOCAL_BIN/eza" ] && echo "$LOCAL_BIN/eza") || echo 'Not installed')"
+    echo "  - zoxide       : $(command -v zoxide 2>/dev/null || ([ -x "$LOCAL_BIN/zoxide" ] && echo "$LOCAL_BIN/zoxide") || echo 'Not installed')"
 
     echo
     echo -e "${BOLD}2. Git & LazyGit:${RESET}"
     echo "  - git          : $(command -v git 2>/dev/null || echo 'Not installed')"
-    echo "  - lazygit      : $(command -v lazygit 2>/dev/null || echo 'Not installed')"
+    echo "  - lazygit      : $(command -v lazygit 2>/dev/null || ([ -x "$LOCAL_BIN/lazygit" ] && echo "$LOCAL_BIN/lazygit") || echo 'Not installed')"
 
     echo
     echo -e "${BOLD}3. Developer Runtimes:${RESET}"
@@ -639,7 +703,7 @@ do_status() {
     fi
     echo "  - compose      : $compose_status"
     echo "  - podman       : $(command -v podman 2>/dev/null || echo 'Not installed')"
-    echo "  - lazydocker   : $(command -v lazydocker 2>/dev/null || echo 'Not installed')"
+    echo "  - lazydocker   : $(command -v lazydocker 2>/dev/null || ([ -x "$LOCAL_BIN/lazydocker" ] && echo "$LOCAL_BIN/lazydocker") || echo 'Not installed')"
 
     echo
     echo -e "${BOLD}5. Local AI Copilot:${RESET}"
@@ -663,9 +727,12 @@ do_interactive_install() {
     echo -e "  ${BOLD}[A]${RESET} ${GREEN}Install ALL 5 Components${RESET} [RECOMMENDED]"
     echo
 
-    echo -en "${BOLD}Enter choice [e.g. 1,2,5 or A, Default: A]: ${RESET}"
-    read -r choices
-    choices="${choices:-A}"
+    local choices="A"
+    if [ "$ASSUME_YES" = false ] && [ -t 0 ]; then
+        echo -en "${BOLD}Enter choice [e.g. 1,2,5 or A, Default: A]: ${RESET}"
+        read -r choices || choices="A"
+        choices="${choices:-A}"
+    fi
 
     case "$choices" in
         [Aa]|all|ALL)
@@ -685,16 +752,13 @@ do_interactive_install() {
     esac
 
     configure_shell_environment
+    fix_user_ownership
 
     echo
     echo -e "${BOLD}${GREEN}==================================================================${RESET}"
     echo -e "${BOLD}${GREEN}  Developer Tools Setup Completed!${RESET}"
     echo -e "${BOLD}${GREEN}==================================================================${RESET}"
     echo
-    if [ "$EUID" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
-        chown -R "${TARGET_USER}:${TARGET_USER}" "${LOCAL_BIN}" "${TARGET_HOME}/.local" 2>/dev/null || true
-        chown "${TARGET_USER}:${TARGET_USER}" "$BASHRC" 2>/dev/null || true
-    fi
 
     echo "Please activate your environment now with:"
     echo -e "  ${CYAN}source ~/.bashrc${RESET}"
@@ -709,7 +773,9 @@ do_uninstall() {
 
     if confirm_prompt "Remove shell integration block from ~/.bashrc?" "y"; then
         if grep -q -E "# >>> Debian-Dev-(Suite|Setup): Dev-Tools >>>" "$BASHRC" 2>/dev/null; then
+            cp -p "$BASHRC" "${BASHRC}.bak.$(date +%F_%H%M%S)"
             sed -i -E "/# >>> Debian-Dev-(Suite|Setup): Dev-Tools >>>/,/# <<< Debian-Dev-(Suite|Setup): Dev-Tools <<</d" "$BASHRC"
+            fix_user_ownership
             print_success "Removed environment block from $BASHRC"
         fi
     fi
@@ -720,7 +786,11 @@ do_uninstall() {
     fi
 
     if confirm_prompt "Uninstall APT packages (ripgrep, fzf, bat, docker.io, docker-cli, docker-compose)?" "n"; then
-        sudo apt remove -y ripgrep fzf bat docker.io docker-cli containerd docker-compose docker-compose-v2 podman || true
+        for pkg in ripgrep fzf bat docker.io docker-cli containerd docker-compose docker-compose-v2 podman; do
+            if dpkg -s "$pkg" >/dev/null 2>&1; then
+                sudo apt remove -y "$pkg" || true
+            fi
+        done
         sudo apt autoremove -y || true
         print_success "Uninstalled APT packages."
     fi
@@ -735,15 +805,16 @@ show_usage() {
     echo -e "${BOLD}Usage:${RESET} $0 [OPTION]"
     echo
     echo -e "${BOLD}Options:${RESET}"
-    echo "  --install                  Interactive menu to choose components to install"
+    echo "  --install, -i              Interactive menu to choose components to install"
     echo "  --all                      Install all 5 developer components non-interactively"
     echo "  --cli                      Install Modern CLI PowerTools only"
     echo "  --git                      Install Git & LazyGit only"
     echo "  --runtimes                 Install Dev Runtimes (uv, fnm, C/C++) only"
     echo "  --docker                   Install Containers (Docker/Podman + lazydocker) only"
     echo "  --ai                       Install Local AI Copilot CLI only"
-    echo "  --status                   Inspect which components are currently installed"
-    echo "  --uninstall                Interactively remove installed tools and bash configs"
+    echo "  --status, -s               Inspect which components are currently installed"
+    echo "  --uninstall, -u            Interactively remove installed tools and bash configs"
+    echo "  -y, --yes                  Skip confirmation prompts"
     echo "  --help, -h                 Show this help"
     echo
 }
@@ -751,53 +822,70 @@ show_usage() {
 # ---------------------------------------------------------------------------
 # Entrypoint CLI Parser
 # ---------------------------------------------------------------------------
-case "${1:-}" in
-    --install)
+ACTION=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --install|-i) ACTION="install"; shift ;;
+        --all)        ACTION="all"; shift ;;
+        --cli)        ACTION="cli"; shift ;;
+        --git)        ACTION="git"; shift ;;
+        --runtimes)   ACTION="runtimes"; shift ;;
+        --docker)     ACTION="docker"; shift ;;
+        --ai)         ACTION="ai"; shift ;;
+        --status|-s)  ACTION="status"; shift ;;
+        --uninstall|-u) ACTION="uninstall"; shift ;;
+        -y|--yes)     ASSUME_YES=true; shift ;;
+        --help|-h)    show_usage; exit 0 ;;
+        *)
+            print_error "Unknown option: $1"
+            show_usage
+            exit 1
+            ;;
+    esac
+done
+
+case "${ACTION}" in
+    install|"")
         do_interactive_install
         ;;
-    --all)
+    all)
         install_cli_powertools
         install_git_tools
         install_dev_runtimes
         install_containers
         install_local_ai_copilot
         configure_shell_environment
+        fix_user_ownership
         ;;
-    --cli)
+    cli)
         install_cli_powertools
         configure_shell_environment
+        fix_user_ownership
         ;;
-    --git)
+    git)
         install_git_tools
         configure_shell_environment
+        fix_user_ownership
         ;;
-    --runtimes)
+    runtimes)
         install_dev_runtimes
         configure_shell_environment
+        fix_user_ownership
         ;;
-    --docker)
+    docker)
         install_containers
         configure_shell_environment
+        fix_user_ownership
         ;;
-    --ai)
+    ai)
         install_local_ai_copilot
         configure_shell_environment
+        fix_user_ownership
         ;;
-    --status)
+    status)
         do_status
         ;;
-    --uninstall)
+    uninstall)
         do_uninstall
-        ;;
-    --help|-h)
-        show_usage
-        ;;
-    "")
-        do_interactive_install
-        ;;
-    *)
-        print_error "Unknown option: $1"
-        show_usage
-        exit 1
         ;;
 esac

@@ -148,7 +148,7 @@ const HINDI_DICTIONARY = {
   "lo": ["लो", "लें"],
   "liya": ["लिया", "लिये"],
   "dena": ["देना", "देने"],
-  "do": ["दो", "दें"],
+  "do": ["दो", "दें", "२"],
   "diya": ["दिया", "दिये"],
   "bolna": ["बोलना", "बोलने"],
   "bolo": ["बोलो", "बोलिए"],
@@ -322,9 +322,8 @@ const HINDI_DICTIONARY = {
   "vande": ["वंदे", "वन्दे"],
   "mataram": ["मातरम्", "मातरम"],
 
-  // Numbers in Hindi
+  // Numbers in Hindi ("do" is merged with verb entry above)
   "ek": ["एक", "१"],
-  "do": ["दो", "२"],
   "teen": ["तीन", "३"],
   "chaar": ["चार", "४"],
   "paanch": ["पाँच", "पांच", "५"],

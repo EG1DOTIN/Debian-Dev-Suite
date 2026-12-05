@@ -24,7 +24,7 @@
 #   ./backup-dev-configs.sh --help
 #
 
-set -e
+set -euo pipefail
 
 BOLD="\033[1m"
 GREEN="\033[0;32m"
@@ -34,7 +34,11 @@ RED="\033[0;31m"
 RESET="\033[0m"
 
 # Dynamic User & Target Home Lookup (Zero hardcoding, dual-root/user safe)
-TARGET_USER="${SUDO_USER:-$USER}"
+TARGET_USER="${SUDO_USER:-}"
+if [ -z "$TARGET_USER" ] && [ -n "${PKEXEC_UID:-}" ]; then
+    TARGET_USER="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f1 || true)"
+fi
+TARGET_USER="${TARGET_USER:-${USER:-$(id -un)}}"
 TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || echo "${HOME:-/home/$TARGET_USER}")"
 
 LOCAL_BACKUP_DIR="$TARGET_HOME/Debian-Dev-Backups"
@@ -105,9 +109,12 @@ do_backup() {
 
     # 6. ~/.config/rclone (Google Drive config)
     if [ -f "$TARGET_HOME/.config/rclone/rclone.conf" ]; then
-        echo -en "${BOLD}Include Google Drive rclone.conf authentication token? [Y/n]: ${RESET}"
-        read -r reply
-        reply="${reply:-y}"
+        local reply="y"
+        if [ -t 0 ]; then
+            echo -en "${BOLD}Include Google Drive rclone.conf authentication token? [Y/n]: ${RESET}"
+            read -r reply || reply="y"
+            reply="${reply:-y}"
+        fi
         if [[ "$reply" =~ ^[Yy] ]]; then
             mkdir -p "$temp_dir/config/rclone"
             cp "$TARGET_HOME/.config/rclone/rclone.conf" "$temp_dir/config/rclone/"
@@ -220,8 +227,13 @@ do_restore() {
             echo -e "Using latest local ZIP backup: ${BOLD}$target_file${RESET}"
         else
             echo "No default backup archive found."
-            echo -en "${BOLD}Enter path to backup archive (.zip or .tar.gz): ${RESET}"
-            read -r target_file
+            if [ -t 0 ]; then
+                echo -en "${BOLD}Enter path to backup archive (.zip or .tar.gz): ${RESET}"
+                read -r target_file || target_file=""
+            else
+                echo -e "${RED}Error: Pass backup archive path in non-interactive mode.${RESET}"
+                exit 1
+            fi
         fi
     fi
 
@@ -234,9 +246,12 @@ do_restore() {
     fi
 
     echo -e "Restoring from: ${BOLD}$target_file${RESET}"
-    echo -en "${BOLD}Proceed with restoring these configurations? [Y/n]: ${RESET}"
-    read -r confirm
-    confirm="${confirm:-y}"
+    local confirm="y"
+    if [ -t 0 ]; then
+        echo -en "${BOLD}Proceed with restoring these configurations? [Y/n]: ${RESET}"
+        read -r confirm || confirm="n"
+        confirm="${confirm:-y}"
+    fi
     if [[ ! "$confirm" =~ ^[Yy] ]]; then
         echo "Restore cancelled."
         exit 0
@@ -418,6 +433,7 @@ do_uninstall() {
 
     if [ -f "$BASHRC" ]; then
         if grep -q "backup-configs" "$BASHRC" 2>/dev/null; then
+            cp -p "$BASHRC" "${BASHRC}.bak.$(date +%F_%H%M%S)"
             sed -i -E '/# Debian-Dev-(Suite|Setup): Config Sync Shortcuts/d' "$BASHRC"
             sed -i '/alias backup-configs=/d' "$BASHRC"
             sed -i '/alias restore-configs=/d' "$BASHRC"

@@ -17,9 +17,14 @@ import sys
 import os
 import re
 import html
+import shlex
 import shutil
-import subprocess
+import socket
+import argparse
 import getpass
+import subprocess
+import webbrowser
+from collections import Counter
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
 
@@ -69,13 +74,27 @@ def load_suite_version() -> str:
     return "v1.0.0"
 
 
+def _resolve_target_user() -> Tuple[str, Path]:
+    """Resolve invoking non-root user and home directory (handles sudo and pkexec)."""
+    target_user = os.environ.get("SUDO_USER")
+    if not target_user and os.environ.get("PKEXEC_UID"):
+        try:
+            import pwd
+            target_user = pwd.getpwuid(int(os.environ["PKEXEC_UID"])).pw_name
+        except Exception:
+            target_user = None
+    if not target_user:
+        target_user = getpass.getuser()
+    try:
+        import pwd
+        home_dir = Path(pwd.getpwnam(target_user).pw_dir)
+    except Exception:
+        home_dir = Path(os.environ.get("HOME") or Path.home())
+    return target_user, home_dir
+
+
 SUITE_VERSION = load_suite_version()
-CURRENT_USER = os.environ.get("SUDO_USER") or getpass.getuser()
-try:
-    import pwd
-    USER_HOME = Path(pwd.getpwnam(CURRENT_USER).pw_dir)
-except Exception:
-    USER_HOME = Path(os.environ.get("HOME") or Path.home())
+CURRENT_USER, USER_HOME = _resolve_target_user()
 
 # Status Enums
 STATUS_INSTALLED = "INSTALLED"
@@ -114,29 +133,46 @@ class ANSIColorConverter:
     def to_html(cls, text: str) -> str:
         # Escape raw HTML characters
         safe_text = html.escape(text)
-        
+
         # Strip carriage return and control chars
         safe_text = safe_text.replace("\r\n", "\n").replace("\r", "")
 
+        state = {"span_open": False}
+
         # Convert ANSI color sequences: \033[...m
         def replace_ansi(match):
-            codes = match.group(1).split(";")
+            raw = match.group(1)
+            if not raw:
+                if state["span_open"]:
+                    state["span_open"] = False
+                    return "</span>"
+                return ""
+            codes = raw.split(";")
+            prefix = ""
             styles = []
             for code in codes:
                 code = code.strip()
-                if code == "0":
-                    return "</span>"
+                if code in ("", "0"):
+                    if state["span_open"]:
+                        prefix += "</span>"
+                        state["span_open"] = False
+                    styles.clear()
                 elif code == "1":
                     styles.append("font-weight:bold")
                 elif code in cls.ANSI_MAP:
                     styles.append(f"color:{cls.ANSI_MAP[code]}")
             if styles:
-                return f"<span style=\"{';'.join(styles)}\">"
-            return ""
+                if state["span_open"]:
+                    prefix += "</span>"
+                state["span_open"] = True
+                return f"{prefix}<span style=\"{';'.join(styles)}\">"
+            return prefix
 
         converted = re.sub(r"\033\[([0-9;]*)m", replace_ansi, safe_text)
+        if state["span_open"]:
+            converted += "</span>"
         # Clean any remaining ANSI cursor codes
-        converted = re.sub(r"\033\[[0-9;]*[a-zA-Z]", "", converted)
+        converted = re.sub(r"\033\[[0-9;?]*[a-zA-Z]", "", converted)
         return converted
 
 
@@ -299,10 +335,34 @@ class ModuleDetector:
     def check_llama_cpp() -> Tuple[str, str]:
         cli_bin = USER_HOME / "llama.cpp" / "build" / "bin" / "llama-cli"
         alt_bin = USER_HOME / ".local" / "share" / "dev-setups" / "llama-cpp" / "build" / "bin" / "llama-cli"
-        if (cli_bin.is_file() and os.access(cli_bin, os.X_OK)) or (alt_bin.is_file() and os.access(alt_bin, os.X_OK)):
+        srv_bin = USER_HOME / "llama-bin" / "llama-server"
+        run_srv = USER_HOME / ".local" / "bin" / "run-llama-server"
+        has_bin = (
+            (cli_bin.is_file() and os.access(cli_bin, os.X_OK))
+            or (alt_bin.is_file() and os.access(alt_bin, os.X_OK))
+            or (srv_bin.is_file() and os.access(srv_bin, os.X_OK))
+        )
+        if has_bin:
             models_dir = USER_HOME / "models"
             alt_models = USER_HOME / ".local" / "share" / "dev-setups" / "llama-cpp" / "models"
-            model_count = len(list(models_dir.glob("*.gguf"))) if models_dir.is_dir() else (len(list(alt_models.glob("*.gguf"))) if alt_models.is_dir() else 0)
+            model_files = []
+            if models_dir.is_dir():
+                model_files.extend(models_dir.glob("*.gguf"))
+            if not model_files and alt_models.is_dir():
+                model_files.extend(alt_models.glob("*.gguf"))
+            model_count = len(model_files)
+            server_running = False
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                    s.settimeout(0.3)
+                    if s.connect_ex(("127.0.0.1", 8080)) == 0:
+                        server_running = True
+            except Exception:
+                pass
+            if server_running:
+                return STATUS_INSTALLED, f"Server running on 127.0.0.1:8080 ({model_count} .gguf models)"
+            if run_srv.is_file() or shutil.which("run-llama-server"):
+                return STATUS_STOPPED, f"Installed, server stopped ({model_count} .gguf models)"
             return STATUS_INSTALLED, f"Installed ({model_count} .gguf models)"
         return STATUS_NOT_INSTALLED, "Not installed"
 
@@ -334,7 +394,7 @@ class ModuleDetector:
             try:
                 ps_res = subprocess.run(
                     ["docker", "ps", "--filter", "name=librechat_app", "--filter", "status=running", "--format", "{{.Names}}"],
-                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=5
                 )
                 if "librechat_app" in ps_res.stdout:
                     return STATUS_INSTALLED, "Containers active (Initializing / Ready on :3080)"
@@ -352,7 +412,7 @@ class ModuleDetector:
             try:
                 ps_res = subprocess.run(
                     ["docker", "ps", "-a", "--filter", "name=librechat", "--format", "{{.Names}}"],
-                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=5
                 )
                 if "librechat" in ps_res.stdout:
                     return STATUS_STOPPED, "Docker containers ready (Stopped)"
@@ -361,18 +421,6 @@ class ModuleDetector:
 
         if chat_canonical.is_dir() or chat_dir.is_dir() or env_file.is_file() or legacy_env.is_file() or legacy_dir.is_dir():
             return STATUS_STOPPED, "Configured & ready, but currently stopped"
-
-        compose_file = REPO_ROOT / "Setup-Libre-Chat" / "docker-compose.yml"
-        if has_docker and (compose_file.is_file() or (chat_canonical / "docker-compose.yml").is_file()):
-            has_compose = bool(shutil.which("docker-compose"))
-            if not has_compose:
-                try:
-                    c_res = subprocess.run(["docker", "compose", "version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    has_compose = (c_res.returncode == 0)
-                except Exception:
-                    pass
-            if has_compose:
-                return STATUS_STOPPED, "Docker stack ready, click to start"
 
         return STATUS_NOT_INSTALLED, "Not installed"
 
@@ -412,12 +460,14 @@ class ModuleDetector:
 
     @staticmethod
     def check_brightness() -> Tuple[str, str]:
-        if shutil.which("brightness-controller") or (USER_HOME / ".local" / "bin" / "brightness-controller").is_file():
+        if (
+            shutil.which("brightness-controller")
+            or Path("/usr/local/bin/brightness-controller").is_file()
+            or (USER_HOME / ".local" / "bin" / "brightness-controller").is_file()
+            or (USER_HOME / ".local" / "share" / "applications" / "brightness-controller.desktop").is_file()
+        ):
             return STATUS_INSTALLED, "Active (Standalone GUI + CLI + X11 RandR & Backlight)"
-        script = REPO_ROOT / "Setup-Brightness" / "brightness-controller.py"
-        if script.is_file() and os.access(script, os.X_OK):
-            return STATUS_INSTALLED, "Ready in Setup-Brightness/brightness-controller.py"
-        return STATUS_NOT_INSTALLED, "Available"
+        return STATUS_NOT_INSTALLED, "Not installed"
 
     @staticmethod
     def check_deep_sleep() -> Tuple[str, str]:
@@ -445,12 +495,16 @@ class ModuleDetector:
     def check_hinglish() -> Tuple[str, str]:
         has_mim = Path("/usr/share/m17n/hi-itrans.mim").is_file()
         has_ibus = bool(shutil.which("ibus"))
-        has_pad = (USER_HOME / ".local" / "bin" / "hinglish-launch").is_file() or (REPO_ROOT / "Setup-Hinglish" / "easy-hindi-typing.sh").is_file()
+        has_pad = (
+            (USER_HOME / ".local" / "bin" / "hinglish-launch").is_file()
+            or (USER_HOME / ".local" / "bin" / "easy-hindi-typing").is_file()
+            or (USER_HOME / ".local" / "share" / "dev-setups" / "easy-hindi-typing" / "server.py").is_file()
+            or Path("/usr/local/bin/easy-hindi-typing").is_file()
+        )
 
         # Check if the Easy Hindi Typing localhost server is running on 127.0.0.1:8765
         is_server_running = False
         try:
-            import socket
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
                 s.settimeout(0.3)
                 if s.connect_ex(("127.0.0.1", 8765)) == 0:
@@ -459,15 +513,19 @@ class ModuleDetector:
             pass
 
         if not is_server_running:
-            pid_file = Path("/tmp/easy_hindi_typing_server.pid")
-            if pid_file.is_file():
-                try:
-                    pid = int(pid_file.read_text().strip())
-                    if pid > 0:
-                        os.kill(pid, 0)
-                        is_server_running = True
-                except Exception:
-                    pass
+            for pid_file in (
+                Path(f"/tmp/easy_hindi_typing_{os.getuid()}.pid"),
+                Path("/tmp/easy_hindi_typing_server.pid"),
+            ):
+                if pid_file.is_file():
+                    try:
+                        pid = int(pid_file.read_text().strip())
+                        if pid > 0:
+                            os.kill(pid, 0)
+                            is_server_running = True
+                            break
+                    except Exception:
+                        pass
 
         if is_server_running:
             ibus_info = " (IBus system active)" if (has_mim and has_ibus) else ""
@@ -478,7 +536,7 @@ class ModuleDetector:
         elif has_pad:
             return STATUS_STOPPED, "Notepad installed, web server stopped (Click Start to launch)"
 
-        return STATUS_NOT_INSTALLED, "Available"
+        return STATUS_NOT_INSTALLED, "Not installed"
 
     @staticmethod
     def check_detailed_conky() -> Tuple[str, str]:
@@ -563,7 +621,7 @@ MODULES_CONFIG: List[Dict[str, Any]] = [
         "status_cmd": ["./Setup-Dev-Tools/setup-dev-tools.sh", "--status"],
         "install_cmd": ["./Setup-Dev-Tools/setup-dev-tools.sh", "--install"],
         "uninstall_cmd": ["./Setup-Dev-Tools/setup-dev-tools.sh", "--uninstall"],
-        "requires_root": True,
+        "requires_root": False,
         "launch_type": "terminal",
         "launch_cmd": "lazygit",
         "install_guide": "Installs modern developer binaries via APT and official upstream archives. Configures aliases in ~/.bashrc.",
@@ -679,7 +737,7 @@ MODULES_CONFIG: List[Dict[str, Any]] = [
         "status_cmd": ["./Setup-Geany/setup-geany.sh", "--status"],
         "install_cmd": ["./Setup-Geany/setup-geany.sh", "--install"],
         "uninstall_cmd": ["./Setup-Geany/setup-geany.sh", "--uninstall"],
-        "requires_root": True,
+        "requires_root": False,
         "launch_type": "gui",
         "launch_cmd": "geany",
         "install_guide": "Installs Geany and plugins via APT, downloads and activates 15+ modern dark color schemes (Darcula, Monokai, Obsidian, Dracula).",
@@ -853,7 +911,12 @@ MODULES_CONFIG: List[Dict[str, Any]] = [
         "requires_root": False,
         "launch_type": "browser",
         "launch_url": "http://127.0.0.1:8080",
-        "start_cmd": ["bash", "-c", "run-llama-server &"],
+        "start_cmd": [
+            "bash",
+            "-c",
+            "if [ -x \"$HOME/.local/bin/run-llama-server\" ]; then nohup \"$HOME/.local/bin/run-llama-server\" >/dev/null 2>&1 & elif command -v run-llama-server >/dev/null 2>&1; then nohup run-llama-server >/dev/null 2>&1 & else echo 'run-llama-server not found'; exit 1; fi"
+        ],
+        "stop_cmd": ["pkill", "-x", "llama-server"],
         "install_guide": "Builds high-performance llama.cpp C/C++ engine tailored to host CPU flags (AVX2/AVX-512) and GPU drivers (Vulkan/CUDA). Creates 'run-llama-server' launcher bound to 127.0.0.1:8080.",
         "uninstall_guide": "Removes compiled binaries and launchers from ~/.local/bin.",
         "upstream_components": [
@@ -885,7 +948,7 @@ MODULES_CONFIG: List[Dict[str, Any]] = [
         "script_rel": "Setup-LLAMA-CPP-LEGACY/setup-LLAMA.CPP.sh",
         "doc_file": "Setup-LLAMA-CPP-LEGACY/README.md",
         "install_path": "~/llama.cpp/ (Binaries: ~/llama-bin/ & Models: ~/models/)",
-        "status_cmd": ["./Setup-Doctor/doctor.sh"],
+        "status_cmd": ["./Setup-LLAMA-CPP-LEGACY/setup-LLAMA.CPP.sh", "--status"],
         "install_cmd": ["./Setup-LLAMA-CPP-LEGACY/setup-LLAMA.CPP.sh", "--install"],
         "uninstall_cmd": ["./Setup-LLAMA-CPP-LEGACY/setup-LLAMA.CPP.sh", "--uninstall"],
         "requires_root": False,
@@ -1082,7 +1145,7 @@ MODULES_CONFIG: List[Dict[str, Any]] = [
         "status_cmd": ["./Setup-Brightness/setup-brightness.sh", "--status"],
         "install_cmd": ["./Setup-Brightness/setup-brightness.sh", "--install"],
         "uninstall_cmd": ["./Setup-Brightness/setup-brightness.sh", "--uninstall"],
-        "requires_root": True,
+        "requires_root": False,
         "launch_type": "gui",
         "launch_cmd": f"python3 '{REPO_ROOT}/Setup-Brightness/brightness-controller.py'",
         "install_guide": "Installs hardware backlight control (brightnessctl with udev rules for rootless access) and software gamma control (xrandr) with warm night-light filter GUI.",
@@ -1165,10 +1228,10 @@ MODULES_CONFIG: List[Dict[str, Any]] = [
         "uninstall_cmd": ["./Setup-Hinglish/hinglish-to-hindi-typing.sh", "--uninstall"],
         "start_cmd": ["bash", "./Setup-Hinglish/easy-hindi-typing.sh", "start"],
         "stop_cmd": ["bash", "./Setup-Hinglish/easy-hindi-typing.sh", "stop"],
-        "requires_root": True,
+        "requires_root": False,
         "launch_type": "browser",
-        "launch_url": "http://127.0.0.1:45678",
-        "install_guide": "Installs IBus and m17n Hindi phonetic typing table (hi-phonetic) for instant system-wide transliteration. Includes lightweight offline web notepad bound strictly to 127.0.0.1:45678.",
+        "launch_url": "http://127.0.0.1:8765",
+        "install_guide": "Installs IBus and m17n Hindi phonetic typing table (hi-phonetic) for instant system-wide transliteration. Includes lightweight offline web notepad bound strictly to 127.0.0.1:8765.",
         "uninstall_guide": "Removes ibus engine configurations and stops offline notepad service.",
         "upstream_components": [
             {
@@ -2005,21 +2068,22 @@ class ModuleDetailsDialog(QDialog):
 
         launch_info = "N/A"
         if self.module.get("launch_url"):
-            launch_info = f"<a href='{self.module['launch_url']}' style='color:{COLOR_CYAN}; font-weight:bold;'>{self.module['launch_url']}</a>"
+            safe_url = html.escape(self.module['launch_url'], quote=True)
+            launch_info = f"<a href='{safe_url}' style='color:{COLOR_CYAN}; font-weight:bold;'>{safe_url}</a>"
         elif self.module.get("launch_cmd"):
-            launch_info = f"<code>{self.module['launch_cmd']}</code> ({self.module.get('launch_type', 'CLI')})"
+            launch_info = f"<code>{html.escape(self.module['launch_cmd'])}</code> ({html.escape(self.module.get('launch_type', 'CLI'))})"
 
         ov_html = f"""
         <div style="font-size: 13.5px; line-height: 1.5; color: #f1f5f9;">
         <h3 style="color: {COLOR_TEXT}; margin-top: 0;">Overview</h3>
-        <p>{self.module['description']}</p>
+        <p>{html.escape(self.module['description'])}</p>
         <hr style="border: 0; border-top: 1px solid #334155; margin: 12px 0;">
         <table cellpadding="4" style="width: 100%; font-size: 12.5px;">
-            <tr><td style="color: #94a3b8; width: 170px;"><b>Category:</b></td><td style="color: {COLOR_CYAN}; font-weight: 600;">{self.module['category']}</td></tr>
-            <tr><td style="color: #94a3b8;"><b>Current State:</b></td><td style="color: #f8fafc;">{self.status_text}</td></tr>
-            <tr><td style="color: #94a3b8;"><b>Installation Path:</b></td><td style="color: #38bdf8; font-family: monospace; font-weight: 600;">{self.module.get('install_path', 'System / User Config')}</td></tr>
-            <tr><td style="color: #94a3b8;"><b>Module Script Path:</b></td><td><code>{script_full}</code></td></tr>
-            <tr><td style="color: #94a3b8;"><b>Root Privileges:</b></td><td style="color: {'#fb7185' if self.module.get('requires_root') else '#34d399'}; font-weight: 600;">{root_req_text}</td></tr>
+            <tr><td style="color: #94a3b8; width: 170px;"><b>Category:</b></td><td style="color: {COLOR_CYAN}; font-weight: 600;">{html.escape(self.module['category'])}</td></tr>
+            <tr><td style="color: #94a3b8;"><b>Current State:</b></td><td style="color: #f8fafc;">{html.escape(self.status_text)}</td></tr>
+            <tr><td style="color: #94a3b8;"><b>Installation Path:</b></td><td style="color: #38bdf8; font-family: monospace; font-weight: 600;">{html.escape(self.module.get('install_path', 'System / User Config'))}</td></tr>
+            <tr><td style="color: #94a3b8;"><b>Module Script Path:</b></td><td><code>{html.escape(script_full)}</code></td></tr>
+            <tr><td style="color: #94a3b8;"><b>Root Privileges:</b></td><td style="color: {'#fb7185' if self.module.get('requires_root') else '#34d399'}; font-weight: 600;">{html.escape(root_req_text)}</td></tr>
             <tr><td style="color: #94a3b8;"><b>Application Access:</b></td><td>{launch_info}</td></tr>
             <tr><td style="color: #94a3b8;"><b>Network Binding:</b></td><td style="color: #34d399; font-weight: 600;">127.0.0.1 (Strict Localhost Loopback Only)</td></tr>
             <tr><td style="color: #94a3b8;"><b>Telemetry Status:</b></td><td style="color: #34d399; font-weight: 600;">Absolute 0 Telemetry / Offline-First (No tracking/analytics)</td></tr>
@@ -2040,11 +2104,14 @@ class ModuleDetailsDialog(QDialog):
         cli_box = QTextEdit()
         cli_box.setReadOnly(True)
 
-        status_cmd_str = ' '.join(self.module.get('status_cmd') or ['N/A'])
-        install_cmd_str = ' '.join(self.module.get('install_cmd') or ['N/A'])
-        uninstall_cmd_str = ' '.join(self.module.get('uninstall_cmd') or ['N/A'])
-        start_cmd_str = ' '.join(self.module.get('start_cmd') or ['N/A'])
-        stop_cmd_str = ' '.join(self.module.get('stop_cmd') or ['N/A'])
+        status_cmd_str = html.escape(' '.join(self.module.get('status_cmd') or ['N/A']))
+        install_cmd_str = html.escape(' '.join(self.module.get('install_cmd') or ['N/A']))
+        uninstall_cmd_str = html.escape(' '.join(self.module.get('uninstall_cmd') or ['N/A']))
+        start_cmd_str = html.escape(' '.join(self.module.get('start_cmd') or ['N/A']))
+        stop_cmd_str = html.escape(' '.join(self.module.get('stop_cmd') or ['N/A']))
+        safe_repo_root = html.escape(str(REPO_ROOT))
+        safe_install_guide = html.escape(self.module.get('install_guide', 'Installs and configures the module.'))
+        safe_uninstall_guide = html.escape(self.module.get('uninstall_guide', 'Reverts changes and removes installed packages.'))
 
         sudo_prefix = "sudo " if self.module.get("requires_root") else ""
 
@@ -2056,19 +2123,19 @@ class ModuleDetailsDialog(QDialog):
         <div style="margin-bottom: 12px;">
             <b style="color: {COLOR_CYAN}; font-size: 13px;">1. Status Audit (Rootless)</b><br>
             <span style="color: #94a3b8; font-size: 12px;">Checks real-time prerequisites, services, ports, and configuration integrity.</span><br>
-            <pre style="background: #090d16; border: 1px solid #334155; padding: 6px 10px; border-radius: 6px; color: #38bdf8;">cd {REPO_ROOT} && {status_cmd_str}</pre>
+            <pre style="background: #090d16; border: 1px solid #334155; padding: 6px 10px; border-radius: 6px; color: #38bdf8;">cd {safe_repo_root} && {status_cmd_str}</pre>
         </div>
 
         <div style="margin-bottom: 12px;">
             <b style="color: {COLOR_GREEN}; font-size: 13px;">2. Installation & Configuration</b><br>
-            <span style="color: #94a3b8; font-size: 12px;">{self.module.get('install_guide', 'Installs and configures the module.')}</span><br>
-            <pre style="background: #090d16; border: 1px solid #334155; padding: 6px 10px; border-radius: 6px; color: #4ade80;">cd {REPO_ROOT} && {sudo_prefix}{install_cmd_str}</pre>
+            <span style="color: #94a3b8; font-size: 12px;">{safe_install_guide}</span><br>
+            <pre style="background: #090d16; border: 1px solid #334155; padding: 6px 10px; border-radius: 6px; color: #4ade80;">cd {safe_repo_root} && {sudo_prefix}{install_cmd_str}</pre>
         </div>
 
         <div style="margin-bottom: 12px;">
             <b style="color: #fb7185; font-size: 13px;">3. Clean Revert / Uninstallation</b><br>
-            <span style="color: #94a3b8; font-size: 12px;">{self.module.get('uninstall_guide', 'Reverts changes and removes installed packages.')}</span><br>
-            <pre style="background: #090d16; border: 1px solid #334155; padding: 6px 10px; border-radius: 6px; color: #fb7185;">cd {REPO_ROOT} && {sudo_prefix}{uninstall_cmd_str}</pre>
+            <span style="color: #94a3b8; font-size: 12px;">{safe_uninstall_guide}</span><br>
+            <pre style="background: #090d16; border: 1px solid #334155; padding: 6px 10px; border-radius: 6px; color: #fb7185;">cd {safe_repo_root} && {sudo_prefix}{uninstall_cmd_str}</pre>
         </div>
         """
 
@@ -2077,9 +2144,9 @@ class ModuleDetailsDialog(QDialog):
             <div style="margin-bottom: 12px;">
                 <b style="color: {COLOR_YELLOW}; font-size: 13px;">4. Service Daemon Control (Start / Stop)</b><br>
                 <span style="color: #94a3b8; font-size: 12px;">Start background service:</span><br>
-                <pre style="background: #090d16; border: 1px solid #334155; padding: 6px 10px; border-radius: 6px; color: #fbbf24;">cd {REPO_ROOT} && {start_cmd_str}</pre>
+                <pre style="background: #090d16; border: 1px solid #334155; padding: 6px 10px; border-radius: 6px; color: #fbbf24;">cd {safe_repo_root} && {start_cmd_str}</pre>
                 <span style="color: #94a3b8; font-size: 12px;">Stop background service:</span><br>
-                <pre style="background: #090d16; border: 1px solid #334155; padding: 6px 10px; border-radius: 6px; color: #fbbf24;">cd {REPO_ROOT} && {stop_cmd_str}</pre>
+                <pre style="background: #090d16; border: 1px solid #334155; padding: 6px 10px; border-radius: 6px; color: #fbbf24;">cd {safe_repo_root} && {stop_cmd_str}</pre>
             </div>
             """
 
@@ -2199,6 +2266,9 @@ class ModuleDetailsDialog(QDialog):
             }}
         """)
         btn_open.clicked.connect(self.on_open_clicked)
+        if self.status == STATUS_NOT_INSTALLED and self.module.get("install_cmd"):
+            btn_open.setEnabled(False)
+            btn_open.setToolTip("Install this module first before launching")
         footer.addWidget(btn_open)
 
         # Quick Action: Run Status Audit
@@ -2287,6 +2357,51 @@ class ModuleDetailsDialog(QDialog):
                 subprocess.Popen(["xdg-open", doc_file], cwd=str(REPO_ROOT))
 
 
+class SysInfoWorker(QThread):
+    """Collects system hardware/OS summary without blocking the UI thread."""
+    info_ready = Signal(dict)
+
+    def run(self):
+        try:
+            info = SystemInspector.get_system_summary()
+        except Exception:
+            info = {"os": "Linux", "kernel": "Unknown", "arch": "x86_64", "init": "Unknown", "cpu": "CPU", "ram": "0 GB", "gpu": "Unknown"}
+        self.info_ready.emit(info)
+
+
+class StatusAuditWorker(QThread):
+    """Runs all module status checks in a background thread."""
+    module_checked = Signal(str, str, str)
+    audit_finished = Signal(int, int, int)
+
+    def __init__(self, modules: List[Dict[str, Any]], parent=None):
+        super().__init__(parent)
+        self._modules = modules
+
+    def run(self):
+        installed_count = 0
+        partial_count = 0
+        available_count = 0
+        for mod in self._modules:
+            if self.isInterruptionRequested():
+                break
+            check_fn = mod.get("check_func")
+            if not check_fn:
+                continue
+            try:
+                status, detail = check_fn()
+            except Exception as exc:
+                status, detail = STATUS_UNKNOWN, f"Check error: {exc}"
+            self.module_checked.emit(mod["id"], status, detail)
+            if status in (STATUS_INSTALLED, STATUS_STOPPED):
+                installed_count += 1
+            elif status == STATUS_PARTIAL:
+                partial_count += 1
+            else:
+                available_count += 1
+        self.audit_finished.emit(installed_count, partial_count, available_count)
+
+
 class MainWindow(QMainWindow):
     """Main Application Window for Debian Dev Suite Manager."""
 
@@ -2299,6 +2414,8 @@ class MainWindow(QMainWindow):
         # Process & state management
         self.current_process: Optional[QProcess] = None
         self.active_module_id: Optional[str] = None
+        self._audit_worker: Optional[StatusAuditWorker] = None
+        self._sysinfo_worker: Optional[SysInfoWorker] = None
         self.auto_scroll_enabled = True
         self.splitter: Optional[QSplitter] = None
         self.console_collapsed = False
@@ -2320,7 +2437,8 @@ class MainWindow(QMainWindow):
         self.setup_ui()
         self.apply_styles()
 
-        # Trigger Initial Status Scan asynchronously after window displays
+        # Trigger Initial System Info & Status Scan asynchronously after window displays
+        QTimer.singleShot(100, self.start_sysinfo_scan)
         QTimer.singleShot(200, self.refresh_all_statuses)
 
     def setup_ui(self):
@@ -2461,20 +2579,9 @@ class MainWindow(QMainWindow):
         specs_row = QHBoxLayout()
         specs_row.setSpacing(8)
 
-        sys_info = SystemInspector.get_system_summary()
-        os_clean = sys_info['os'].replace("GNU/Linux", "").replace("Linux", "").strip()
-        cpu_clean = re.sub(r"\(R\)|\(TM\)|CPU|@.*", "", sys_info['cpu']).strip()
-        cpu_clean = re.sub(r"\s+", " ", cpu_clean)
-        gpu_clean = sys_info['gpu'].replace("NVIDIA GeForce", "NVIDIA").replace("Intel(R) UHD Graphics", "Intel UHD").strip()
-        init_clean = sys_info['init'].split("/")[0].strip()
-
-        specs_text = (
-            f"<span style='color:{COLOR_CYAN}; font-weight:600;'>OS:</span> {os_clean} ({init_clean}) &nbsp;•&nbsp; "
-            f"<span style='color:{COLOR_CYAN}; font-weight:600;'>CPU:</span> {cpu_clean} &nbsp;•&nbsp; "
-            f"<span style='color:{COLOR_CYAN}; font-weight:600;'>RAM:</span> {sys_info['ram']} &nbsp;•&nbsp; "
-            f"<span style='color:{COLOR_CYAN}; font-weight:600;'>GPU:</span> {gpu_clean}"
+        self.specs_label = QLabel(
+            f"<span style='color:{COLOR_CYAN}; font-weight:600;'>System:</span> Inspecting OS, CPU, RAM & GPU hardware..."
         )
-        self.specs_label = QLabel(specs_text)
         self.specs_label.setStyleSheet(f"""
             font-size: 11px;
             color: #94a3b8;
@@ -2487,7 +2594,7 @@ class MainWindow(QMainWindow):
         specs_row.addWidget(self.specs_label, stretch=1)
 
         # Metric Statistics Pills
-        self.stat_total = QLabel("Total: 16")
+        self.stat_total = QLabel(f"Total: {len(MODULES_CONFIG)}")
         self.stat_total.setStyleSheet(f"font-size: 11px; font-weight: 600; color: {COLOR_TEXT}; background-color: rgba(255, 255, 255, 0.04); padding: 4px 8px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.08);")
         specs_row.addWidget(self.stat_total)
 
@@ -2519,14 +2626,15 @@ class MainWindow(QMainWindow):
         self.search_input.textChanged.connect(self.on_search_changed)
         filter_row.addWidget(self.search_input, stretch=2)
 
-        # Category Filter Tabs (Clean labels without Qt accelerator ampersand collisions!)
+        # Category Filter Tabs (Clean labels computed dynamically from MODULES_CONFIG)
+        cat_counts = Counter(m.get("category", "Other") for m in MODULES_CONFIG)
         self.filter_buttons: Dict[str, QPushButton] = {}
         for cat_key, display_label in [
-            ("All", "All (16)"),
-            ("Core Developer", "Core Dev (6)"),
-            ("AI & Machine Learning", "AI / ML (3)"),
-            ("System & Hardware", "System / Hardware (4)"),
-            ("Cloud & Productivity", "Cloud / Productivity (3)")
+            ("All", f"All ({len(MODULES_CONFIG)})"),
+            ("Core Developer", f"Core Dev ({cat_counts.get('Core Developer', 0)})"),
+            ("AI & Machine Learning", f"AI / ML ({cat_counts.get('AI & Machine Learning', 0)})"),
+            ("System & Hardware", f"System / Hardware ({cat_counts.get('System & Hardware', 0)})"),
+            ("Cloud & Productivity", f"Cloud / Productivity ({cat_counts.get('Cloud & Productivity', 0)})")
         ]:
             btn = QPushButton(display_label)
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -2692,6 +2800,7 @@ class MainWindow(QMainWindow):
         # Embedded Console Output Text
         self.console_output = QTextEdit()
         self.console_output.setReadOnly(True)
+        self.console_output.document().setMaximumBlockCount(5000)
         self.console_output.setPlaceholderText("Live shell output (installations, uninstalls, status diagnostics) will stream here in real time...")
         console_layout.addWidget(self.console_output)
 
@@ -2845,28 +2954,58 @@ class MainWindow(QMainWindow):
     # -------------------------------------------------------------------------
     # Status Audit Engine
     # -------------------------------------------------------------------------
+    def start_sysinfo_scan(self):
+        if self._sysinfo_worker and self._sysinfo_worker.isRunning():
+            return
+        worker = SysInfoWorker(self)
+        worker.info_ready.connect(self._on_sysinfo_ready)
+        worker.finished.connect(worker.deleteLater)
+        self._sysinfo_worker = worker
+        worker.start()
+
+    def _on_sysinfo_ready(self, sys_info: Dict[str, str]):
+        os_clean = html.escape(sys_info.get("os", "Linux").replace("GNU/Linux", "").replace("Linux", "").strip())
+        cpu_clean = re.sub(r"\(R\)|\(TM\)|CPU|@.*", "", sys_info.get("cpu", "CPU")).strip()
+        cpu_clean = html.escape(re.sub(r"\s+", " ", cpu_clean))
+        gpu_clean = html.escape(
+            sys_info.get("gpu", "None detected").replace("NVIDIA GeForce", "NVIDIA").replace("Intel(R) UHD Graphics", "Intel UHD").strip()
+        )
+        init_clean = html.escape(sys_info.get("init", "Unknown").split("/")[0].strip())
+        ram_clean = html.escape(sys_info.get("ram", "0 GB"))
+
+        specs_text = (
+            f"<span style='color:{COLOR_CYAN}; font-weight:600;'>OS:</span> {os_clean} ({init_clean}) &nbsp;•&nbsp; "
+            f"<span style='color:{COLOR_CYAN}; font-weight:600;'>CPU:</span> {cpu_clean} &nbsp;•&nbsp; "
+            f"<span style='color:{COLOR_CYAN}; font-weight:600;'>RAM:</span> {ram_clean} &nbsp;•&nbsp; "
+            f"<span style='color:{COLOR_CYAN}; font-weight:600;'>GPU:</span> {gpu_clean}"
+        )
+        self.specs_label.setText(specs_text)
+
     def refresh_all_statuses(self):
-        """Scans status for all modules and updates metric pills."""
-        installed_count = 0
-        partial_count = 0
-        available_count = 0
+        """Scans status for all modules asynchronously and updates metric pills."""
+        if self._audit_worker and self._audit_worker.isRunning():
+            return
+        self.btn_refresh.setEnabled(False)
+        self.btn_refresh.setText("⟳ Scanning...")
+        worker = StatusAuditWorker(MODULES_CONFIG, self)
+        worker.module_checked.connect(self._on_module_checked)
+        worker.audit_finished.connect(self._on_audit_finished)
+        worker.finished.connect(self._clear_audit_worker)
+        worker.finished.connect(worker.deleteLater)
+        self._audit_worker = worker
+        worker.start()
 
-        for mod in MODULES_CONFIG:
-            card = self.module_cards.get(mod["id"])
-            if not card:
-                continue
+    def _clear_audit_worker(self):
+        self._audit_worker = None
+        self.btn_refresh.setEnabled(True)
+        self.btn_refresh.setText("⟳ Refresh All")
 
-            check_fn = mod.get("check_func")
-            if check_fn:
-                status, detail = check_fn()
-                card.update_status(status, detail)
-                if status in (STATUS_INSTALLED, STATUS_STOPPED):
-                    installed_count += 1
-                elif status == STATUS_PARTIAL:
-                    partial_count += 1
-                else:
-                    available_count += 1
+    def _on_module_checked(self, module_id: str, status: str, detail: str):
+        card = self.module_cards.get(module_id)
+        if card:
+            card.update_status(status, detail)
 
+    def _on_audit_finished(self, installed_count: int, partial_count: int, available_count: int):
         self.stat_total.setText(f"Total: {len(MODULES_CONFIG)}")
         self.stat_installed.setText(f"✔ {installed_count} Installed")
         self.stat_partial.setText(f"⚠ {partial_count} Partial")
@@ -2906,7 +3045,7 @@ class MainWindow(QMainWindow):
         self.ensure_console_expanded()
 
         self.active_module_id = module_id
-        cmd_str = " ".join(cmd_args)
+        cmd_str = " ".join(shlex.quote(a) for a in cmd_args)
 
         self.append_console_html(f"<br><b style='color:{COLOR_CYAN}'>[EXEC]</b> <span style='color:{COLOR_TEXT}'>{html.escape(cmd_str)}</span><br>")
         self.execution_status_lbl.setText(f"Running: {cmd_args[0]}...")
@@ -2925,13 +3064,14 @@ class MainWindow(QMainWindow):
 
         proc.readyReadStandardOutput.connect(self.on_process_stdout)
         proc.readyReadStandardError.connect(self.on_process_stderr)
+        proc.errorOccurred.connect(self.on_process_error)
         proc.finished.connect(self.on_process_finished)
 
         # Launch process
         program = cmd_args[0]
         args = cmd_args[1:]
-        proc.start(program, args)
         self.current_process = proc
+        proc.start(program, args)
 
     def on_process_stdout(self):
         if not self.current_process:
@@ -2947,9 +3087,19 @@ class MainWindow(QMainWindow):
         formatted = ANSIColorConverter.to_html(data)
         self.append_console_html(formatted)
 
+    def on_process_error(self, error):
+        err_msg = self.current_process.errorString() if self.current_process else str(error)
+        self.append_console_html(f"<br><b style='color:{COLOR_RED}'>[PROCESS ERROR] {html.escape(err_msg)}</b><br>")
+        if error == QProcess.ProcessError.FailedToStart:
+            self.btn_stop.setEnabled(False)
+            self.execution_status_lbl.setText("Failed to Start Process")
+            self.execution_status_lbl.setStyleSheet(f"color: {COLOR_RED}; font-weight: bold; background: transparent;")
+            self.current_process = None
+            self.active_module_id = None
+
     def on_process_finished(self, exit_code: int, exit_status):
         self.btn_stop.setEnabled(False)
-        if exit_code == 0:
+        if exit_code == 0 and exit_status == QProcess.ExitStatus.NormalExit:
             self.execution_status_lbl.setText("Completed Successfully (exit code 0)")
             self.execution_status_lbl.setStyleSheet(f"color: {COLOR_GREEN}; font-weight: bold; background: transparent;")
             self.append_console_html(f"<br><b style='color:{COLOR_GREEN}'>[SUCCESS] Process completed with code 0</b><br>")
@@ -2968,25 +3118,25 @@ class MainWindow(QMainWindow):
         self.active_module_id = None
 
     def stop_current_process(self):
-        if self.current_process and self.current_process.state() == QProcess.ProcessState.Running:
+        proc = self.current_process
+        if proc and proc.state() == QProcess.ProcessState.Running:
             reply = QMessageBox.question(
                 self,
                 "Terminate Process",
                 "Are you sure you want to stop the currently executing process?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
             )
-            if reply == QMessageBox.StandardButton.Yes:
-                self.current_process.terminate()
-                QTimer.singleShot(1500, lambda: self.current_process.kill() if self.current_process else None)
+            if reply == QMessageBox.StandardButton.Yes and proc.state() == QProcess.ProcessState.Running:
+                proc.terminate()
+                QTimer.singleShot(1500, lambda p=proc: p.kill() if p and p.state() == QProcess.ProcessState.Running else None)
                 self.append_console_html(f"<br><b style='color:{COLOR_RED}'>[STOPPED] Terminate signal sent by user.</b><br>")
 
     def send_terminal_input(self):
         text = self.terminal_input.text()
-        if not text:
-            return
         if self.current_process and self.current_process.state() == QProcess.ProcessState.Running:
             self.current_process.write((text + "\n").encode("utf-8"))
-            self.append_console_html(f"<span style='color:{COLOR_MUTED}'>&gt; {html.escape(text)}</span><br>")
+            echo = html.escape(text) if text else "&lt;enter&gt;"
+            self.append_console_html(f"<span style='color:{COLOR_MUTED}'>&gt; {echo}</span><br>")
             self.terminal_input.clear()
         else:
             QMessageBox.information(self, "No Active Process", "No process is currently awaiting input in the terminal.", QMessageBox.StandardButton.Ok)
@@ -2994,7 +3144,8 @@ class MainWindow(QMainWindow):
     def append_console_html(self, html_content: str):
         cursor = self.console_output.textCursor()
         cursor.movePosition(QTextCursor.MoveOperation.End)
-        cursor.insertHtml(html_content.replace("\n", "<br>"))
+        formatted_html = f"<span style='white-space:pre-wrap'>{html_content.replace(chr(10), '<br>')}</span>"
+        cursor.insertHtml(formatted_html)
         if self.auto_scroll_enabled:
             self.console_output.moveCursor(QTextCursor.MoveOperation.End)
 
@@ -3048,17 +3199,19 @@ class MainWindow(QMainWindow):
         # Check if root is required and user is not root
         if module.get("requires_root") and os.geteuid() != 0:
             if shutil.which("pkexec"):
-                wrapped_cmd = ["pkexec", "bash", str(REPO_ROOT / module["script_rel"]), "--install"]
+                wrapped_cmd = ["pkexec", "bash", str(REPO_ROOT / module["script_rel"])] + (cmd[1:] if len(cmd) > 1 else ["--install"])
             else:
                 wrapped_cmd = ["sudo"] + cmd
         else:
             wrapped_cmd = cmd
 
+        safe_title = html.escape(module["title"])
+        safe_cmd = html.escape(" ".join(shlex.quote(a) for a in wrapped_cmd))
         reply = QMessageBox.question(
             self,
             f"Install {module['title']}",
-            f"Do you want to proceed with installing <b>{module['title']}</b>?<br><br>"
-            f"<code>{' '.join(wrapped_cmd)}</code>",
+            f"Do you want to proceed with installing <b>{safe_title}</b>?<br><br>"
+            f"<code>{safe_cmd}</code>",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
         )
         if reply == QMessageBox.StandardButton.Yes:
@@ -3072,17 +3225,19 @@ class MainWindow(QMainWindow):
 
         if module.get("requires_root") and os.geteuid() != 0:
             if shutil.which("pkexec"):
-                wrapped_cmd = ["pkexec", "bash", str(REPO_ROOT / module["script_rel"]), "--uninstall"]
+                wrapped_cmd = ["pkexec", "bash", str(REPO_ROOT / module["script_rel"])] + (cmd[1:] if len(cmd) > 1 else ["--uninstall"])
             else:
                 wrapped_cmd = ["sudo"] + cmd
         else:
             wrapped_cmd = cmd
 
+        safe_title = html.escape(module["title"])
+        safe_cmd = html.escape(" ".join(shlex.quote(a) for a in wrapped_cmd))
         reply = QMessageBox.warning(
             self,
             f"Uninstall {module['title']}",
-            f"Are you sure you want to clean uninstall <b>{module['title']}</b>?<br><br>"
-            f"Command: <code>{' '.join(wrapped_cmd)}</code>",
+            f"Are you sure you want to clean uninstall <b>{safe_title}</b>?<br><br>"
+            f"Command: <code>{safe_cmd}</code>",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
         )
         if reply == QMessageBox.StandardButton.Yes:
@@ -3119,27 +3274,25 @@ class MainWindow(QMainWindow):
         # 1. If service is stopped and has a start command, start it via console
         if start_cmd and is_stopped:
             self.ensure_console_expanded()
-            self.append_console_html(f"<b style='color:{COLOR_CYAN}'>[START]</b> Starting service for {module['title']}...<br>")
+            self.append_console_html(f"<b style='color:{COLOR_CYAN}'>[START]</b> Starting service for {html.escape(module['title'])}...<br>")
             self.execute_shell_command(start_cmd, REPO_ROOT, module["id"])
             if launch_type == "browser" and launch_url:
-                def delayed_browser():
-                    import webbrowser
-                    webbrowser.open(launch_url)
-                QTimer.singleShot(2500, delayed_browser)
+                QTimer.singleShot(2500, lambda u=launch_url: webbrowser.open(u))
             return
 
         # 2. Browser apps:
         if launch_type == "browser" and launch_url:
-            import webbrowser
             webbrowser.open(launch_url)
-            self.append_console_html(f"<b style='color:{COLOR_CYAN}'>[LAUNCH]</b> Opened web interface: <a href='{launch_url}' style='color:{COLOR_CYAN}'>{launch_url}</a><br>")
+            safe_url = html.escape(launch_url, quote=True)
+            self.append_console_html(f"<b style='color:{COLOR_CYAN}'>[LAUNCH]</b> Opened web interface: <a href='{safe_url}' style='color:{COLOR_CYAN}'>{safe_url}</a><br>")
             return
 
         # 3. GUI apps:
         if launch_type == "gui" and launch_cmd:
             try:
-                subprocess.Popen(launch_cmd, shell=True, cwd=str(REPO_ROOT))
-                self.append_console_html(f"<b style='color:{COLOR_CYAN}'>[LAUNCH]</b> Launched GUI application: {launch_cmd}<br>")
+                cmd_parts = shlex.split(launch_cmd)
+                subprocess.Popen(cmd_parts, cwd=str(REPO_ROOT), start_new_session=True)
+                self.append_console_html(f"<b style='color:{COLOR_CYAN}'>[LAUNCH]</b> Launched GUI application: {html.escape(launch_cmd)}<br>")
                 return
             except Exception as e:
                 QMessageBox.critical(self, "Launch Error", f"Failed to launch GUI application: {e}")
@@ -3148,20 +3301,21 @@ class MainWindow(QMainWindow):
         # 4. Terminal apps:
         if launch_type == "terminal" and launch_cmd:
             term = self.find_terminal_emulator()
+            bash_script = f"{launch_cmd}; exec bash"
             if term:
                 try:
                     if term in ("gnome-terminal", "mate-terminal"):
-                        subprocess.Popen([term, "--", "bash", "-c", f"{launch_cmd}; exec bash"], cwd=str(REPO_ROOT))
+                        subprocess.Popen([term, "--", "bash", "-c", bash_script], cwd=str(REPO_ROOT))
                     elif term == "konsole":
-                        subprocess.Popen([term, "-e", "bash", "-c", f"{launch_cmd}; exec bash"], cwd=str(REPO_ROOT))
+                        subprocess.Popen([term, "-e", "bash", "-c", bash_script], cwd=str(REPO_ROOT))
                     elif term == "xfce4-terminal":
-                        subprocess.Popen([term, "--hold", "-e", launch_cmd], cwd=str(REPO_ROOT))
+                        subprocess.Popen([term, "--hold", "-e", f"bash -c {shlex.quote(bash_script)}"], cwd=str(REPO_ROOT))
                     else:
-                        subprocess.Popen([term, "-e", f"bash -c '{launch_cmd}; exec bash'"], cwd=str(REPO_ROOT))
-                    self.append_console_html(f"<b style='color:{COLOR_CYAN}'>[LAUNCH]</b> Spawned {launch_cmd} in terminal ({term})<br>")
+                        subprocess.Popen([term, "-e", f"bash -c {shlex.quote(bash_script)}"], cwd=str(REPO_ROOT))
+                    self.append_console_html(f"<b style='color:{COLOR_CYAN}'>[LAUNCH]</b> Spawned {html.escape(launch_cmd)} in terminal ({html.escape(term)})<br>")
                     return
                 except Exception as e:
-                    self.append_console_html(f"<b style='color:{COLOR_YELLOW}'>[WARN]</b> Terminal launch failed ({e}), running in embedded console...<br>")
+                    self.append_console_html(f"<b style='color:{COLOR_YELLOW}'>[WARN]</b> Terminal launch failed ({html.escape(str(e))}), running in embedded console...<br>")
 
             # Fallback to embedded console
             self.ensure_console_expanded()
@@ -3207,8 +3361,31 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
 
+    def closeEvent(self, event):
+        if self._audit_worker and self._audit_worker.isRunning():
+            self._audit_worker.requestInterruption()
+            self._audit_worker.wait(1000)
+        if self._sysinfo_worker and self._sysinfo_worker.isRunning():
+            self._sysinfo_worker.wait(1000)
+        if self.current_process and self.current_process.state() == QProcess.ProcessState.Running:
+            self.current_process.terminate()
+            self.current_process.waitForFinished(1000)
+        super().closeEvent(event)
+
+
 def main():
-    app = QApplication(sys.argv)
+    parser = argparse.ArgumentParser(
+        prog="setup-manager",
+        description="Debian Dev Suite Manager — Master Control Center (PySide6)",
+    )
+    parser.add_argument(
+        "--version", "-v",
+        action="version",
+        version=f"Debian Dev Suite Manager {SUITE_VERSION}",
+    )
+    _, remaining_args = parser.parse_known_args()
+
+    app = QApplication([sys.argv[0]] + remaining_args)
     app.setApplicationName("Debian Dev Suite Manager")
     app.setApplicationVersion(SUITE_VERSION.lstrip("v"))
     app.setStyle(CleanNoFocusProxyStyle("Fusion"))

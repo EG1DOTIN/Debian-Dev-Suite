@@ -249,8 +249,9 @@ configure_grub() {
     # Safely insert mem_sleep_default=deep into GRUB_CMDLINE_LINUX_DEFAULT
     if grep -qE '^GRUB_CMDLINE_LINUX_DEFAULT=".*"' "$GRUB_FILE"; then
         sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"/GRUB_CMDLINE_LINUX_DEFAULT="\1 mem_sleep_default=deep"/' "$GRUB_FILE"
-        # Clean any accidental double spaces
-        sed -i 's/  */ /g' "$GRUB_FILE"
+        # Clean accidental extra spaces only within GRUB_CMDLINE_LINUX_DEFAULT
+        sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/s/  */ /g' "$GRUB_FILE"
+        sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT=" /GRUB_CMDLINE_LINUX_DEFAULT="/' "$GRUB_FILE"
     elif grep -qE '^GRUB_CMDLINE_LINUX_DEFAULT=' "$GRUB_FILE"; then
         sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT=\(.*\)/GRUB_CMDLINE_LINUX_DEFAULT="\1 mem_sleep_default=deep"/' "$GRUB_FILE"
     else
@@ -363,8 +364,11 @@ revert_configs() {
     # Revert GRUB
     if [ -f "$GRUB_FILE" ] && grep -q "mem_sleep_default=deep" "$GRUB_FILE"; then
         echo "Removing mem_sleep_default=deep from $GRUB_FILE..."
-        sed -i 's/mem_sleep_default=deep//g' "$GRUB_FILE"
-        sed -i 's/  */ /g' "$GRUB_FILE"
+        cp -p "$GRUB_FILE" "${GRUB_FILE}.bak.$(date +%F_%H%M%S)"
+        sed -i 's/[[:space:]]*mem_sleep_default=deep//g' "$GRUB_FILE"
+        sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/s/  */ /g' "$GRUB_FILE"
+        sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT=" /GRUB_CMDLINE_LINUX_DEFAULT="/' "$GRUB_FILE"
+        sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/s/ "$/"/' "$GRUB_FILE"
         if command -v update-grub >/dev/null 2>&1; then
             update-grub
         elif command -v grub-mkconfig >/dev/null 2>&1; then

@@ -5,7 +5,7 @@ Part of the Debian Dev Suite.
 """
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional
 
 
@@ -101,8 +101,8 @@ def to_claude_format(conversations: List[Dict[str, Any]], folder_prefix: Optiona
             if not title.startswith(prefix):
                 title = f"{prefix}{title}"
 
-        create_time = conv.get("create_time", datetime.now().timestamp())
-        dt = datetime.fromtimestamp(create_time)
+        create_time = conv.get("create_time", datetime.now(timezone.utc).timestamp())
+        dt = datetime.fromtimestamp(create_time, tz=timezone.utc)
         created_at_iso = dt.strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
         messages = conv.get("messages", [])
@@ -112,7 +112,7 @@ def to_claude_format(conversations: List[Dict[str, Any]], folder_prefix: Optiona
             role = msg["role"]
             sender = "human" if role == "user" else "assistant"
             m_epoch = msg.get("time_epoch", create_time)
-            m_iso = datetime.fromtimestamp(m_epoch).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+            m_iso = datetime.fromtimestamp(m_epoch, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
             chat_messages.append({
                 "uuid": str(uuid.uuid4()),

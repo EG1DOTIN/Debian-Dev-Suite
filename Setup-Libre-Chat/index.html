@@ -285,8 +285,33 @@
           }
         }
 
+        function escapeHtmlAttr(str) {
+          return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+        }
+
+        function sanitizeImageSrc(src) {
+          const s = String(src || '').trim();
+          if (
+            s.startsWith('/') ||
+            s.startsWith('./') ||
+            s.startsWith('http://') ||
+            s.startsWith('https://') ||
+            s.startsWith('data:image/') ||
+            s.startsWith('blob:')
+          ) {
+            return s;
+          }
+          return '';
+        }
+
         function openImageInViewerTab(src, title) {
-          const cleanTitle = (title || 'Image Preview').replace(/^Attached Image:\s*/i, '');
+          const cleanTitle = escapeHtmlAttr((title || 'Image Preview').replace(/^Attached Image:\s*/i, ''));
+          const safeSrc = escapeHtmlAttr(sanitizeImageSrc(src));
           const html = `<!DOCTYPE html>
 <html>
 <head>
@@ -331,16 +356,17 @@
 <body>
   <header>
     <span>${cleanTitle}</span>
-    <a href="${src}" download="${cleanTitle}" class="btn">⬇ Download Image</a>
+    <a href="${safeSrc}" download="${cleanTitle}" class="btn">⬇ Download Image</a>
   </header>
   <div class="content">
-    <img src="${src}" alt="${cleanTitle}" onclick="this.classList.toggle('zoomed')" title="Click to zoom in / out" />
+    <img src="${safeSrc}" alt="${cleanTitle}" onclick="this.classList.toggle('zoomed')" title="Click to zoom in / out" />
   </div>
 </body>
 </html>`;
           const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
           const blobUrl = URL.createObjectURL(blob);
           window.open(blobUrl, '_blank');
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
         }
 
         function downloadImageDirect(src, filename) {
@@ -414,7 +440,6 @@
         window.__lcOpenViewerTab = openImageInViewerTab;
       })();
     </script>
-    </style>
     <script>
       const theme = localStorage.getItem('color-theme');
       const loadingContainerStyle = document.createElement('style');

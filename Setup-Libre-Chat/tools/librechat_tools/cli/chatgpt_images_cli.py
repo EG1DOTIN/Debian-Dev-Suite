@@ -223,6 +223,9 @@ Command Examples:
 
     # Mode 2: Extract from ZIP archive
     if args.from_zip:
+        if not args.from_zip.is_file():
+            print_fail(f"ZIP archive not found: {args.from_zip}")
+            sys.exit(1)
         print_header("Extracting Images from Archive")
         count = extract_images_from_zip(args.from_zip, args.images_dir, dry_run=args.dry_run)
         print_pass(f"Extracted {count} asset(s) to: {args.images_dir}")
@@ -241,6 +244,9 @@ Command Examples:
 
     # Mode 3: Copy from Directory
     if args.from_dir:
+        if not args.from_dir.is_dir():
+            print_fail(f"Source directory not found: {args.from_dir}")
+            sys.exit(1)
         print_header("Copying Images from Directory")
         count = extract_images_from_dir(args.from_dir, args.images_dir, dry_run=args.dry_run)
         print_pass(f"Copied {count} asset(s) to: {args.images_dir}")

@@ -73,10 +73,10 @@ log_error() {
 
 # Ensure script is NOT run directly as root/sudo (which would corrupt user $HOME)
 check_root_safety() {
-    if [[ ${EUID:-$(id -u)} -eq 0 ]] && [[ -n "${SUDO_USER:-}" ]]; then
-        log_error "Please do NOT run this script using 'sudo ./hinglish-to-hindi-typing.sh'!"
-        echo -e "\nRunning with sudo causes configuration files to be installed into ${BOLD}/root${NC}"
-        echo -e "instead of your user home directory (${BOLD}$(eval echo "~$SUDO_USER")${NC}).\n"
+    if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+        log_error "Please do NOT run this script using 'sudo ./hinglish-to-hindi-typing.sh' or as root!"
+        echo -e "\nRunning as root causes configuration files to be installed into root's home"
+        echo -e "instead of your user home directory (${BOLD}${USER_HOME}${NC}).\n"
         echo -e "Correct usage: run as your normal user:"
         echo -e "    ${GREEN}./hinglish-to-hindi-typing.sh${NC}\n"
         echo -e "The script will automatically request sudo permissions only for package installation."
@@ -84,25 +84,30 @@ check_root_safety() {
     fi
 }
 
-# Determine target user's home directory safely
+# Determine target user's home directory safely without eval
 get_user_home() {
-    if [[ -n "${SUDO_USER:-}" ]] && [[ ${EUID:-$(id -u)} -eq 0 ]]; then
-        eval echo "~$SUDO_USER"
+    local target_user="${SUDO_USER:-}"
+    if [[ -z "$target_user" ]] && [[ -n "${PKEXEC_UID:-}" ]]; then
+        target_user="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f1 || true)"
+    fi
+    if [[ -n "$target_user" ]] && [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+        getent passwd "$target_user" 2>/dev/null | cut -d: -f6 || echo "/home/$target_user"
     else
-        echo "$HOME"
+        echo "${HOME:-$(getent passwd "${USER:-$(id -un)}" 2>/dev/null | cut -d: -f6 || echo /root)}"
     fi
 }
 
 USER_HOME="$(get_user_home)"
+AUTO_YES=0
 
 # Backup a file before modifying it
 backup_file() {
     local target="$1"
     if [[ -f "$target" ]]; then
         local timestamp
-        timestamp="$(date +%Y%m%d_%H%M%S)"
-        local backup="${target}.bak_${timestamp}"
-        cp "$target" "$backup"
+        timestamp="$(date +%F_%H%M%S)"
+        local backup="${target}.bak.${timestamp}"
+        cp -p "$target" "$backup"
         log_info "Created backup: ${target} -> ${backup}"
     fi
 }
@@ -172,7 +177,7 @@ detect_and_install_packages() {
         done
 
         log_info "Updating package lists and installing: ${to_install[*]}"
-        sudo apt-get update -y
+        sudo apt-get update
         sudo apt-get install -y "${to_install[@]}"
 
     elif command -v dnf &>/dev/null; then
@@ -596,7 +601,7 @@ launch_isolated_app() {
         ibus-daemon -drx 2>/dev/null || true
         sleep 0.5
     fi
-    ibus engine m17n:hi:itrans 2>/dev/null || true
+    ibus engine tb:hi:itrans 2>/dev/null || ibus engine m17n:hi:itrans 2>/dev/null || true
     echo -e "${GREEN}[✓] '$target' launched! You can start typing Hindi immediately.${NC}"
     echo -e "${CYAN}Tip: Your other windows (VS Code, terminal, browser) remain completely unaffected.${NC}"
     env GTK_IM_MODULE=ibus QT_IM_MODULE=ibus XMODIFIERS=@im=ibus "$target" &
@@ -610,9 +615,9 @@ restart_ibus_daemon() {
         if command -v ibus &>/dev/null; then
             ibus restart 2>/dev/null || ibus-daemon -drx 2>/dev/null || true
             sleep 1
-            # Pre-set engine verification
-            if ibus engine m17n:hi:itrans 2>/dev/null; then
-                log_success "IBus daemon active. Set active engine to: m17n:hi:itrans"
+            # Pre-set engine verification (prefer typing booster suggestions, fallback direct)
+            if ibus engine tb:hi:itrans 2>/dev/null || ibus engine m17n:hi:itrans 2>/dev/null; then
+                log_success "IBus daemon active. Set active engine to: $(ibus engine 2>/dev/null || echo hi:itrans)"
             else
                 log_info "IBus daemon restarted. Ready for input."
             fi
@@ -675,9 +680,9 @@ run_diagnostic_check() {
         echo -e "${YELLOW}[CURRENT: $tb_dict (Run setup to enable 'hi_IN')]${NC}"
     fi
 
-    # 5. Environment Variables
-    echo -n "• Checking Systemd Environment: "
-    if [[ -f "${USER_HOME}/.config/environment.d/ibus.conf" ]]; then
+    # 5. Environment Variables (systemd environment.d OR SysVinit/X11 .xprofile)
+    echo -n "• Checking Display/IME Environment: "
+    if [[ -f "${USER_HOME}/.config/environment.d/ibus.conf" ]] || grep -q "$TAG_START" "${USER_HOME}/.xprofile" 2>/dev/null; then
         echo -e "${GREEN}[CONFIGURED]${NC}"
     else
         echo -e "${RED}[NOT CONFIGURED]${NC}"
@@ -735,7 +740,15 @@ uninstall_setup() {
     print_banner
     echo -e "${BOLD}${RED}--- Reverting Hinglish Typing Configuration ---${NC}\n"
 
-    read -rp "Are you sure you want to remove the Hinglish typing configuration? [y/N]: " confirm
+    local confirm="n"
+    if [[ "$AUTO_YES" -eq 1 ]]; then
+        confirm="y"
+    elif [[ -t 0 ]]; then
+        read -rp "Are you sure you want to remove the Hinglish typing configuration? [y/N]: " confirm || confirm="n"
+    else
+        log_error "Non-interactive shell without --yes; pass -y / --yes to confirm uninstallation."
+        exit 1
+    fi
     if [[ ! "$confirm" =~ ^[yY]([eE][sS])?$ ]]; then
         echo "Aborted."
         exit 0
@@ -872,7 +885,7 @@ switch_engine_mode() {
         fi
         ibus engine tb:hi:itrans 2>/dev/null || log_warn "IBus daemon not responding (will apply on next start)."
         log_success "Switched to Predictive Suggestions Mode: Candidate popup enabled!"
-        echo -e "  Type in Hinglish (e.g. 'namaste') $\rightarrow$ shows 1. नमस्ते  2. नमस्कार"
+        echo -e "  Type in Hinglish (e.g. 'namaste') -> shows 1. नमस्ते  2. नमस्कार"
         echo -e "  Press Space/Enter for top candidate, or numbers 1-9 directly."
     elif [[ "$mode" == "direct" ]]; then
         log_info "Switching active IBus engine to 'm17n:hi:itrans' (Direct Transliteration)..."
@@ -922,8 +935,11 @@ main() {
     local launch_target="featherpad"
     local autostart_arg="status"
 
-    if [[ $# -gt 0 ]]; then
+    while [[ $# -gt 0 ]]; do
         case "$1" in
+            --yes|-y)
+                AUTO_YES=1
+                ;;
             --web|-w|--app)
                 action="web"
                 ;;
@@ -941,14 +957,16 @@ main() {
                 ;;
             --launch|-l)
                 action="launch"
-                if [[ $# -gt 1 ]]; then
+                if [[ $# -gt 1 && "${2:0:1}" != "-" ]]; then
                     launch_target="$2"
+                    shift
                 fi
                 ;;
             --autostart|autostart)
                 action="autostart"
-                if [[ $# -gt 1 ]]; then
+                if [[ $# -gt 1 && "${2:0:1}" != "-" ]]; then
                     autostart_arg="$2"
+                    shift
                 fi
                 ;;
             --check|-c|--status|status)
@@ -970,7 +988,8 @@ main() {
                 exit 1
                 ;;
         esac
-    fi
+        shift
+    done
 
     if [[ "$action" != "launch" && "$action" != "web" && "$action" != "test" && "$action" != "check" && "$action" != "suggestions" && "$action" != "direct" && "$action" != "autostart" ]]; then
         check_root_safety

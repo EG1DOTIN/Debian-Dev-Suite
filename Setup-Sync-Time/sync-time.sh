@@ -393,13 +393,18 @@ set_manual_time_interactive()
         DEFAULT_DATE="2026-09-20"
     fi
 
+    if [ ! -t 0 ]; then
+        echo "Error: Interactive manual time entry requires a terminal (use --set \"YYYY-MM-DD HH:MM:SS\")." >&2
+        return 1
+    fi
+
     printf "Enter Date [YYYY-MM-DD] (default: %s): " "$DEFAULT_DATE"
-    read -r INPUT_DATE
+    read -r INPUT_DATE || INPUT_DATE=""
     [ -z "$INPUT_DATE" ] && INPUT_DATE="$DEFAULT_DATE"
 
     DEFAULT_TIME=$(date '+%H:%M:%S' 2>/dev/null || echo "12:00:00")
     printf "Enter Time [HH:MM:SS] (default: %s): " "$DEFAULT_TIME"
-    read -r INPUT_TIME
+    read -r INPUT_TIME || INPUT_TIME=""
     [ -z "$INPUT_TIME" ] && INPUT_TIME="$DEFAULT_TIME"
 
     COMBINED="$INPUT_DATE $INPUT_TIME"

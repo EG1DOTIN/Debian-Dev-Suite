@@ -7,7 +7,11 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TARGET_USER="${SUDO_USER:-$USER}"
+TARGET_USER="${SUDO_USER:-}"
+if [ -z "$TARGET_USER" ] && [ -n "${PKEXEC_UID:-}" ]; then
+    TARGET_USER="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f1 || true)"
+fi
+TARGET_USER="${TARGET_USER:-${USER:-$(id -un)}}"
 TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || echo "${HOME:-/home/$TARGET_USER}")"
 CANONICAL_APP_DIR="$TARGET_HOME/.local/share/dev-setups/easy-hindi-typing"
 
@@ -17,7 +21,9 @@ else
     APP_DIR="${SCRIPT_DIR}/easy-hindi-typing"
 fi
 SERVER_PY="${APP_DIR}/server.py"
-PID_FILE="/tmp/easy_hindi_typing_server.pid"
+RUN_UID="${EUID:-$(id -u)}"
+PID_FILE="/tmp/easy_hindi_typing_${RUN_UID}.pid"
+LOG_FILE="/tmp/easy_hindi_typing_${RUN_UID}.log"
 DEFAULT_PORT=8765
 PORT="${DEFAULT_PORT}"
 
@@ -80,7 +86,7 @@ start_server() {
     fi
 
     log_info "Starting Easy Hindi Typing localhost server on 127.0.0.1:${PORT}..."
-    nohup python3 "${SERVER_PY}" --port "${PORT}" --no-browser > /tmp/easy_hindi_typing.log 2>&1 &
+    nohup python3 "${SERVER_PY}" --port "${PORT}" --no-browser > "${LOG_FILE}" 2>&1 &
     local server_pid=$!
     disown "${server_pid}" 2>/dev/null || true
     echo "${server_pid}" > "${PID_FILE}"
@@ -92,7 +98,7 @@ start_server() {
         open_url_in_browser
     else
         log_err "Failed to start server. Log output:"
-        cat /tmp/easy_hindi_typing.log
+        cat "${LOG_FILE}"
         exit 1
     fi
 }
@@ -141,17 +147,22 @@ check_status() {
 
 install_desktop_entry() {
     log_info "Installing desktop menu entry and local CLI launcher..."
-    local bin_dir="${HOME}/.local/bin"
-    local apps_dir="${HOME}/.local/share/applications"
-    local icons_dir="${HOME}/.local/share/icons/hicolor/scalable/apps"
-    local icons_fallback="${HOME}/.local/share/icons"
+    local bin_dir="${TARGET_HOME}/.local/bin"
+    local apps_dir="${TARGET_HOME}/.local/share/applications"
+    local icons_dir="${TARGET_HOME}/.local/share/icons/hicolor/scalable/apps"
+    local icons_fallback="${TARGET_HOME}/.local/share/icons"
 
     mkdir -p "${bin_dir}" "${apps_dir}" "${icons_dir}" "${icons_fallback}" "${CANONICAL_APP_DIR}"
 
-    # Sync app files to standalone user directory
-    cp -rf "${SCRIPT_DIR}/easy-hindi-typing/"* "${CANONICAL_APP_DIR}/"
-    cp -f "${SCRIPT_DIR}/easy-hindi-typing.sh" "${CANONICAL_APP_DIR}/easy-hindi-typing.sh"
-    chmod +x "${CANONICAL_APP_DIR}/easy-hindi-typing.sh"
+    # Sync app files to standalone user directory (avoid copying onto self)
+    local src_app_dir="${SCRIPT_DIR}/easy-hindi-typing"
+    if [ -d "${src_app_dir}" ] && [ "${src_app_dir}" != "${CANONICAL_APP_DIR}" ]; then
+        cp -rf "${src_app_dir}/"* "${CANONICAL_APP_DIR}/"
+    fi
+    if [ "${SCRIPT_DIR}" != "${CANONICAL_APP_DIR}" ] && [ -f "${SCRIPT_DIR}/easy-hindi-typing.sh" ]; then
+        cp -f "${SCRIPT_DIR}/easy-hindi-typing.sh" "${CANONICAL_APP_DIR}/easy-hindi-typing.sh"
+    fi
+    [ -f "${CANONICAL_APP_DIR}/easy-hindi-typing.sh" ] && chmod +x "${CANONICAL_APP_DIR}/easy-hindi-typing.sh"
 
     # Install binary symlink
     ln -sf "${CANONICAL_APP_DIR}/easy-hindi-typing.sh" "${bin_dir}/easy-hindi-typing"
@@ -189,10 +200,10 @@ EOF
 
 uninstall_desktop_entry() {
     log_info "Uninstalling Easy Hindi Typing desktop launcher and shortcuts..."
-    local bin_dir="${HOME}/.local/bin"
-    local apps_dir="${HOME}/.local/share/applications"
-    local icons_dir="${HOME}/.local/share/icons/hicolor/scalable/apps"
-    local icons_fallback="${HOME}/.local/share/icons"
+    local bin_dir="${TARGET_HOME}/.local/bin"
+    local apps_dir="${TARGET_HOME}/.local/share/applications"
+    local icons_dir="${TARGET_HOME}/.local/share/icons/hicolor/scalable/apps"
+    local icons_fallback="${TARGET_HOME}/.local/share/icons"
 
     stop_server
 
@@ -200,7 +211,7 @@ uninstall_desktop_entry() {
     rm -f "${apps_dir}/easy-hindi-typing.desktop"
     rm -f "${icons_dir}/easy-hindi-typing.svg"
     rm -f "${icons_fallback}/easy-hindi-typing.svg"
-    rm -f "${PID_FILE}"
+    rm -f "${PID_FILE}" "${LOG_FILE}"
     rm -rf "${CANONICAL_APP_DIR}"
 
     if command -v update-desktop-database >/dev/null 2>&1; then
@@ -225,26 +236,26 @@ case "${1:-start}" in
         sleep 0.5
         start_server
         ;;
-    status)
+    status|--status|-s)
         check_status
         ;;
-    --install-desktop|install-desktop)
+    --install|-i|--install-desktop|install-desktop)
         install_desktop_entry
         ;;
-    --uninstall-desktop|uninstall|--uninstall)
+    --uninstall-desktop|uninstall|--uninstall|-u)
         uninstall_desktop_entry
         ;;
     --help|-h|help)
-        echo "Usage: $0 [start|foreground|stop|restart|status|--install-desktop|--uninstall]"
+        echo "Usage: $0 [start|foreground|stop|restart|--status|--install|--uninstall]"
         echo ""
         echo "Commands:"
         echo "  start              Start server in background and open default browser (default)"
         echo "  foreground         Run server in foreground with live console logs"
         echo "  stop               Stop running background server"
         echo "  restart            Restart server"
-        echo "  status             Check if server is active"
-        echo "  --install-desktop  Install desktop menu launcher"
-        echo "  --uninstall        Stop server and remove desktop shortcuts and launcher"
+        echo "  --status, status   Check if server is active"
+        echo "  --install, -i      Install desktop menu launcher and user-local files"
+        echo "  --uninstall, -u    Stop server and remove desktop shortcuts and launcher"
         echo "  --help, -h         Show this help manual"
         ;;
     *)

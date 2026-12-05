@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 
 ###############################################################################
 # Universal Geany IDE & Developer Setup for Debian-based Systems
@@ -20,11 +20,16 @@
 #   ./setup-geany.sh --help          # Show usage options and examples
 ###############################################################################
 
-set -u
+set -euo pipefail
 
-TARGET_USER="${SUDO_USER:-$USER}"
-TARGET_HOME=$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6)
-[ -z "$TARGET_HOME" ] && TARGET_HOME="$HOME"
+if [ -n "${PKEXEC_UID:-}" ]; then
+    TARGET_USER="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f1 || echo "${SUDO_USER:-${USER:-$(id -un)}}")"
+else
+    TARGET_USER="${SUDO_USER:-${USER:-$(id -un)}}"
+fi
+TARGET_GROUP="$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")"
+TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || true)"
+[ -n "$TARGET_HOME" ] || TARGET_HOME="${HOME:-/home/$TARGET_USER}"
 GEANY_CONFIG_DIR="$TARGET_HOME/.config/geany"
 PLUGINS_DIR="$GEANY_CONFIG_DIR/plugins"
 COLORSCHEMES_DIR="$GEANY_CONFIG_DIR/colorschemes"
@@ -73,17 +78,21 @@ check_system_clock()
         echo "Please synchronize your time first by running:"
         echo "    sudo ../Setup-Sync-Time/sync-time.sh"
         echo
-        printf "Do you want to continue anyway? [y/N]: "
-        read -r CONTINUE_CHOICE
-        case "$CONTINUE_CHOICE" in
-            [yY]|[yY][eE][sS])
-                echo "Continuing..."
-                ;;
-            *)
-                echo "Exiting. Please synchronize your system time first."
-                exit 1
-                ;;
-        esac
+        if [ -t 0 ]; then
+            printf "Do you want to continue anyway? [y/N]: "
+            read -r CONTINUE_CHOICE || CONTINUE_CHOICE="n"
+            case "$CONTINUE_CHOICE" in
+                [yY]|[yY][eE][sS])
+                    echo "Continuing..."
+                    ;;
+                *)
+                    echo "Exiting. Please synchronize your system time first."
+                    exit 1
+                    ;;
+            esac
+        else
+            echo "Non-interactive session: continuing despite clock warning."
+        fi
     fi
 }
 
@@ -349,10 +358,10 @@ install_copilot()
 # Local-first, privacy-focused, zero telemetry
 
 # AI Backend API URL (OpenAI-compatible)
-# Default: Local llama.cpp server (http://localhost:8080/v1)
-# Alternative for Ollama: http://localhost:11434/v1
+# Default: Local llama.cpp server (http://127.0.0.1:8080/v1)
+# Alternative for Ollama: http://127.0.0.1:11434/v1
 # Alternative for Cloud: https://api.deepseek.com/v1 (or groq/openrouter)
-API_URL=http://localhost:8080/v1/chat/completions
+API_URL=http://127.0.0.1:8080/v1/chat/completions
 
 # Model name (matches your loaded model or Ollama model)
 MODEL=default
@@ -378,9 +387,10 @@ EOF
 -- Sends selection or current line to local/remote LLM and inserts response.
 
 local function read_config()
-    local conf_path = os.getenv("HOME") .. "/.config/geany/geany-copilot.conf"
+    local home = os.getenv("HOME") or ""
+    local conf_path = home .. "/.config/geany/geany-copilot.conf"
     local cfg = {
-        api_url = "http://localhost:8080/v1/chat/completions",
+        api_url = "http://127.0.0.1:8080/v1/chat/completions",
         model = "default",
         api_key = "",
         timeout = "30",
@@ -411,7 +421,41 @@ local function escape_json(str)
     str = str:gsub('\n', '\\n')
     str = str:gsub('\r', '\\r')
     str = str:gsub('\t', '\\t')
+    str = str:gsub('\b', '\\b')
+    str = str:gsub('\f', '\\f')
+    str = str:gsub('[%z\1-\31]', function(c)
+        return string.format('\\u%04x', string.byte(c))
+    end)
     return str
+end
+
+local function shell_quote(str)
+    return "'" .. tostring(str):gsub("'", "'\\''") .. "'"
+end
+
+local function extract_json_string(raw, key)
+    local _, start_idx = raw:find('"' .. key .. '"%s*:%s*"')
+    if not start_idx then return nil end
+    local i = start_idx + 1
+    local len = #raw
+    local escaped = false
+    while i <= len do
+        local ch = raw:sub(i, i)
+        if escaped then
+            escaped = false
+        elseif ch == '\\' then
+            escaped = true
+        elseif ch == '"' then
+            return raw:sub(start_idx + 1, i - 1)
+        end
+        i = i + 1
+    end
+    return nil
+end
+
+local function unescape_json_string(str)
+    local map = { n = "\n", r = "\r", t = "\t", ['"'] = '"', ['\\'] = '\\', ['/'] = '/', b = "\b", f = "\f" }
+    return (str:gsub('\\(.)', function(c) return map[c] or ('\\' .. c) end))
 end
 
 local cfg = read_config()
@@ -439,27 +483,33 @@ geany.status("AI Copilot: Querying " .. cfg.api_url .. " ...")
 -- Build JSON payload
 local auth_header = ""
 if cfg.api_key and cfg.api_key ~= "" then
-    auth_header = "-H \"Authorization: Bearer " .. cfg.api_key .. "\" "
+    auth_header = "-H " .. shell_quote("Authorization: Bearer " .. cfg.api_key) .. " "
 end
 
+local temp_num = tonumber(cfg.temperature) or 0.2
+local timeout_num = tonumber(cfg.timeout) or 30
 local json_payload = string.format(
     '{"model":"%s","messages":[{"role":"system","content":"You are a helpful programming copilot. Provide clean, correct code. Respond ONLY with code or concise code explanations, no unnecessary filler."},{"role":"user","content":"%s"}],"temperature":%s}',
-    cfg.model, escape_json(prompt), cfg.temperature
+    escape_json(cfg.model), escape_json(prompt), tostring(temp_num)
 )
 
 local tmp_in = os.tmpname()
 local f_in = io.open(tmp_in, "w")
+if not f_in then
+    geany.message("AI Copilot Error: Failed to create temporary request file.")
+    return
+end
 f_in:write(json_payload)
 f_in:close()
 
 local curl_cmd = string.format(
-    'curl -s -m %s %s -H "Content-Type: application/json" -d @%s "%s"',
-    cfg.timeout, auth_header, tmp_in, cfg.api_url
+    'curl -s -m %d %s-H "Content-Type: application/json" -d @%s %s',
+    math.floor(timeout_num), auth_header, shell_quote(tmp_in), shell_quote(cfg.api_url)
 )
 
 local handle = io.popen(curl_cmd)
-local response = handle:read("*a")
-handle:close()
+local response = handle and handle:read("*a") or ""
+if handle then handle:close() end
 os.remove(tmp_in)
 
 if not response or response == "" then
@@ -469,16 +519,10 @@ if not response or response == "" then
 end
 
 -- Extract content from response
--- Handles standard OpenAI-compatible JSON structure: "content":"..."
-local content = response:match('"content"%s*:%s*"(.-)"[%s,}][^%]]*')
+local content = extract_json_string(response, "content")
 
 if content then
-    -- Unescape JSON string
-    content = content:gsub('\\n', '\n')
-    content = content:gsub('\\r', '\r')
-    content = content:gsub('\\t', '\t')
-    content = content:gsub('\\"', '"')
-    content = content:gsub('\\\\', '\\')
+    content = unescape_json_string(content)
 
     if is_selection then
         -- Append after selection
@@ -489,8 +533,9 @@ if content then
     geany.status("AI Copilot: Completed successfully.")
 else
     -- Check for API error message
-    local err_msg = response:match('"message"%s*:%s*"(.-)"')
+    local err_msg = extract_json_string(response, "message")
     if err_msg then
+        err_msg = unescape_json_string(err_msg)
         geany.status("AI Copilot Error: " .. err_msg)
         geany.message("AI Copilot API Error: " .. err_msg)
     else
@@ -506,9 +551,10 @@ EOF
 -- Sends selected code to LLM and outputs explanation into Geany Messages tab.
 
 local function read_config()
-    local conf_path = os.getenv("HOME") .. "/.config/geany/geany-copilot.conf"
+    local home = os.getenv("HOME") or ""
+    local conf_path = home .. "/.config/geany/geany-copilot.conf"
     local cfg = {
-        api_url = "http://localhost:8080/v1/chat/completions",
+        api_url = "http://127.0.0.1:8080/v1/chat/completions",
         model = "default",
         api_key = "",
         timeout = "30"
@@ -537,7 +583,41 @@ local function escape_json(str)
     str = str:gsub('\n', '\\n')
     str = str:gsub('\r', '\\r')
     str = str:gsub('\t', '\\t')
+    str = str:gsub('\b', '\\b')
+    str = str:gsub('\f', '\\f')
+    str = str:gsub('[%z\1-\31]', function(c)
+        return string.format('\\u%04x', string.byte(c))
+    end)
     return str
+end
+
+local function shell_quote(str)
+    return "'" .. tostring(str):gsub("'", "'\\''") .. "'"
+end
+
+local function extract_json_string(raw, key)
+    local _, start_idx = raw:find('"' .. key .. '"%s*:%s*"')
+    if not start_idx then return nil end
+    local i = start_idx + 1
+    local len = #raw
+    local escaped = false
+    while i <= len do
+        local ch = raw:sub(i, i)
+        if escaped then
+            escaped = false
+        elseif ch == '\\' then
+            escaped = true
+        elseif ch == '"' then
+            return raw:sub(start_idx + 1, i - 1)
+        end
+        i = i + 1
+    end
+    return nil
+end
+
+local function unescape_json_string(str)
+    local map = { n = "\n", r = "\r", t = "\t", ['"'] = '"', ['\\'] = '\\', ['/'] = '/', b = "\b", f = "\f" }
+    return (str:gsub('\\(.)', function(c) return map[c] or ('\\' .. c) end))
 end
 
 local code = geany.selection()
@@ -551,36 +631,47 @@ geany.status("AI Explainer: Analyzing code...")
 
 local auth_header = ""
 if cfg.api_key and cfg.api_key ~= "" then
-    auth_header = "-H \"Authorization: Bearer " .. cfg.api_key .. "\" "
+    auth_header = "-H " .. shell_quote("Authorization: Bearer " .. cfg.api_key) .. " "
 end
 
+local timeout_num = tonumber(cfg.timeout) or 30
 local json_payload = string.format(
     '{"model":"%s","messages":[{"role":"system","content":"You are a code reviewer. Explain clearly and concisely what this code does, identifying any bugs or performance issues."},{"role":"user","content":"%s"}],"temperature":0.1}',
-    cfg.model, escape_json(code)
+    escape_json(cfg.model), escape_json(code)
 )
 
 local tmp_in = os.tmpname()
 local f_in = io.open(tmp_in, "w")
+if not f_in then
+    geany.message("AI Explainer Error: Failed to create temporary request file.")
+    return
+end
 f_in:write(json_payload)
 f_in:close()
 
 local curl_cmd = string.format(
-    'curl -s -m %s %s -H "Content-Type: application/json" -d @%s "%s"',
-    cfg.timeout, auth_header, tmp_in, cfg.api_url
+    'curl -s -m %d %s-H "Content-Type: application/json" -d @%s %s',
+    math.floor(timeout_num), auth_header, shell_quote(tmp_in), shell_quote(cfg.api_url)
 )
 
 local handle = io.popen(curl_cmd)
-local response = handle:read("*a")
-handle:close()
+local response = handle and handle:read("*a") or ""
+if handle then handle:close() end
 os.remove(tmp_in)
 
-local content = response:match('"content"%s*:%s*"(.-)"[%s,}][^%]]*')
+if not response or response == "" then
+    geany.message("AI Explainer Error: No response received from " .. cfg.api_url)
+    geany.status("AI Explainer: Connection error.")
+    return
+end
+
+local content = extract_json_string(response, "content")
 if content then
-    content = content:gsub('\\n', '\n'):gsub('\\r', '\r'):gsub('\\t', '\t'):gsub('\\"', '"'):gsub('\\\\', '\\')
+    content = unescape_json_string(content)
     geany.message("=== AI Code Explanation ===\n" .. content .. "\n===========================")
     geany.status("AI Explainer: Explanation printed to Messages tab.")
 else
-    geany.message("AI Explainer Error: " .. (response or "No response"))
+    geany.message("AI Explainer Error: " .. response)
     geany.status("AI Explainer: Error occurred.")
 end
 EOF
@@ -681,9 +772,9 @@ show_status()
 
     if [ -f "$COPILOT_CONF" ]; then
         echo "  - Config: $COPILOT_CONF"
-        API_URL=$(grep '^API_URL=' "$COPILOT_CONF" | cut -d'=' -f2-)
-        MODEL=$(grep '^MODEL=' "$COPILOT_CONF" | cut -d'=' -f2-)
-        echo "    Endpoint : ${API_URL:-http://localhost:8080/v1/chat/completions}"
+        API_URL=$(grep '^API_URL=' "$COPILOT_CONF" 2>/dev/null | cut -d'=' -f2- || true)
+        MODEL=$(grep '^MODEL=' "$COPILOT_CONF" 2>/dev/null | cut -d'=' -f2- || true)
+        echo "    Endpoint : ${API_URL:-http://127.0.0.1:8080/v1/chat/completions}"
         echo "    Model    : ${MODEL:-default}"
 
         # Test local endpoint connectivity
@@ -740,10 +831,10 @@ uninstall_geany()
     echo "=================================================="
 
     # Check if Geany is running
-    if pgrep -x "geany" >/dev/null 2>&1; then
+    if pgrep -x "geany" >/dev/null 2>&1 && [ -t 0 ]; then
         echo "Notice: Geany is currently running. Please save your work and close it."
         printf "Press ENTER once Geany is closed..."
-        read -r _
+        read -r _ || true
     fi
 
     # 1. Remove Copilot scripts
@@ -760,8 +851,11 @@ uninstall_geany()
 
     # 3. Ask about custom color schemes
     if [ -d "$COLORSCHEMES_DIR" ]; then
-        printf "Do you want to remove installed custom color schemes ($COLORSCHEMES_DIR)? [y/N]: "
-        read -r REMOVE_THEMES
+        REMOVE_THEMES="n"
+        if [ -t 0 ]; then
+            printf "Do you want to remove installed custom color schemes ($COLORSCHEMES_DIR)? [y/N]: "
+            read -r REMOVE_THEMES || REMOVE_THEMES="n"
+        fi
         case "$REMOVE_THEMES" in
             [yY]|[yY][eE][sS])
                 rm -rf "$COLORSCHEMES_DIR"
@@ -775,8 +869,11 @@ uninstall_geany()
 
     # 4. Ask about user configurations
     if [ -d "$GEANY_CONFIG_DIR" ]; then
-        printf "Do you want to delete your personal Geany configuration folder (~/.config/geany)? [y/N]: "
-        read -r REMOVE_CONFIG
+        REMOVE_CONFIG="n"
+        if [ -t 0 ]; then
+            printf "Do you want to delete your personal Geany configuration folder (~/.config/geany)? [y/N]: "
+            read -r REMOVE_CONFIG || REMOVE_CONFIG="n"
+        fi
         case "$REMOVE_CONFIG" in
             [yY]|[yY][eE][sS])
                 rm -rf "$GEANY_CONFIG_DIR"
@@ -791,12 +888,15 @@ uninstall_geany()
     # 5. Interactive Dependency Removal Prompt
     echo
     echo "--------------------------------------------------"
-    printf "Do you want to uninstall system packages (geany, geany-plugins)? [y/N]: "
-    read -r REMOVE_PACKAGES
+    REMOVE_PACKAGES="n"
+    if [ -t 0 ]; then
+        printf "Do you want to uninstall system packages (geany, geany-plugins)? [y/N]: "
+        read -r REMOVE_PACKAGES || REMOVE_PACKAGES="n"
+    fi
     case "$REMOVE_PACKAGES" in
         [yY]|[yY][eE][sS])
             echo "Removing Geany and plugin packages via apt..."
-            sudo apt remove --purge -y geany geany-plugins geany-plugin-* 2>/dev/null || true
+            sudo apt remove --purge -y geany geany-plugins 'geany-plugin-*' 2>/dev/null || true
             sudo apt autoremove -y 2>/dev/null || true
             echo "  [OK] System packages uninstalled."
             ;;
@@ -823,6 +923,9 @@ case "${1:-}" in
         install_themes
         install_copilot
         configure_developer_preferences
+        if [ "${EUID:-$(id -u)}" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
+            chown -R "${TARGET_USER}:${TARGET_GROUP}" "$GEANY_CONFIG_DIR" 2>/dev/null || true
+        fi
         echo
         echo "=================================================="
         echo "         Installation Finished Successfully!      "

@@ -17,9 +17,11 @@ import sys
 import os
 import re
 import json
+import shutil
 import subprocess
 import glob
 import argparse
+from pathlib import Path
 from typing import Dict, List, Tuple, Optional
 
 # Ensure safe XDG_RUNTIME_DIR for PySide6 / Qt in minimal/SysVinit environments
@@ -86,7 +88,7 @@ class DisplayManager:
                         pass
                 elif current_disp and "Gamma:" in line:
                     try:
-                        g_parts = line.split(":")[1].strip().split(":")
+                        g_parts = line.split(":", 1)[1].strip().split(":")
                         if len(g_parts) == 3:
                             current_disp["gamma"] = [
                                 max(MIN_GAMMA, min(MAX_GAMMA, float(g_parts[0]))),
@@ -199,11 +201,9 @@ class HardwareBacklightManager:
         if any(d.get("writable") for d in devs):
             return True
         # Check if brightnessctl is SUID root
-        which_res = subprocess.run(["which", "brightnessctl"], capture_output=True, text=True, check=False)
-        if which_res.returncode == 0:
-            bctl_path = which_res.stdout.strip()
-            if os.path.exists(bctl_path) and (os.stat(bctl_path).st_mode & 0o4000):
-                return True
+        bctl_path = shutil.which("brightnessctl")
+        if bctl_path and os.path.exists(bctl_path) and (os.stat(bctl_path).st_mode & 0o4000):
+            return True
         return False
 
     @staticmethod
@@ -211,7 +211,7 @@ class HardwareBacklightManager:
         """Sets hardware backlight brightness percent (1-100%)."""
         pct = max(MIN_HW_BACKLIGHT, min(MAX_HW_BACKLIGHT, int(percent)))
         # Priority 1: Use brightnessctl if installed (handles udev/SUID/setgid permissions)
-        if subprocess.run(["which", "brightnessctl"], capture_output=True).returncode == 0:
+        if shutil.which("brightnessctl"):
             cmd = ["brightnessctl", "set", f"{pct}%"]
             if device and NAME_REGEX.match(device):
                 cmd.extend(["-d", device])
@@ -234,14 +234,13 @@ class HardwareBacklightManager:
                     pass
 
         # Priority 3: pkexec brightnessctl (if allowed/requested)
-        if allow_pkexec and subprocess.run(["which", "pkexec"], capture_output=True).returncode == 0:
-            if subprocess.run(["which", "brightnessctl"], capture_output=True).returncode == 0:
-                cmd = ["pkexec", "brightnessctl", "set", f"{pct}%"]
-                if device and NAME_REGEX.match(device):
-                    cmd.extend(["-d", device])
-                res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-                if res.returncode == 0:
-                    return True
+        if allow_pkexec and shutil.which("pkexec") and shutil.which("brightnessctl"):
+            cmd = ["pkexec", "brightnessctl", "set", f"{pct}%"]
+            if device and NAME_REGEX.match(device):
+                cmd.extend(["-d", device])
+            res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            if res.returncode == 0:
+                return True
 
         return False
 
@@ -273,7 +272,8 @@ class ProfileManager:
             os.makedirs(CONFIG_DIR, exist_ok=True)
             # Write atomically with 0600 permissions
             temp_path = CONFIG_FILE + ".tmp"
-            with open(temp_path, "w") as f:
+            fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
                 json.dump(data, f, indent=2)
             os.chmod(temp_path, 0o600)
             os.replace(temp_path, CONFIG_FILE)
@@ -587,7 +587,7 @@ def launch_gui():
             bottom_bar.addStretch()
 
             tray_btn = QPushButton("📥 Minimize to Tray")
-            tray_btn.clicked.connect(self.hide)
+            tray_btn.clicked.connect(self.minimize_or_tray)
             bottom_bar.addWidget(tray_btn)
 
             main_layout.addLayout(bottom_bar)
@@ -753,22 +753,30 @@ def launch_gui():
             self.display_widgets[name] = widgets
             return tab
 
+        def minimize_or_tray(self):
+            if hasattr(self, "tray_icon") and self.tray_icon.isVisible():
+                self.hide()
+            else:
+                self.showMinimized()
+
         def fix_permissions_action(self):
             user_name = os.environ.get("USER") or os.environ.get("LOGNAME") or os.path.basename(os.path.expanduser("~"))
-            cmd = (
-                'pkexec bash -c "'
-                'chmod 0666 /sys/class/backlight/*/brightness 2>/dev/null; '
-                'chmod 0666 /sys/class/leds/*kbd_backlight*/brightness 2>/dev/null; '
-                'chmod u+s /usr/bin/brightnessctl 2>/dev/null; '
-                'echo \\"ACTION==\\\\\\"add|change\\\\\\", SUBSYSTEM==\\\\\\"backlight\\\\\\", RUN+=\\\\\\"/bin/chmod 0666 /sys/class/backlight/%k/brightness\\\\\\"\\" > /etc/udev/rules.d/90-backlight.rules; '
-                'echo \\"ACTION==\\\\\\"add|change\\\\\\", SUBSYSTEM==\\\\\\"leds\\\\\\", KERNEL==\\\\\\"*kbd_backlight*\\\\\\", RUN+=\\\\\\"/bin/chmod 0666 /sys/class/leds/%k/brightness\\\\\\"\\" >> /etc/udev/rules.d/90-backlight.rules; '
-                'udevadm control --reload-rules 2>/dev/null; '
-                'udevadm trigger --subsystem-match=backlight 2>/dev/null; '
-                f'usermod -a -G video {user_name} 2>/dev/null || true'
-                '"'
+            if not re.match(r"^[a-z_][a-z0-9_-]*\$?$", user_name):
+                QMessageBox.warning(self, "Error", "Invalid current username detected.")
+                return
+            priv_script = (
+                'chmod 0666 /sys/class/backlight/*/brightness 2>/dev/null || true; '
+                'chmod 0666 /sys/class/leds/*kbd_backlight*/brightness 2>/dev/null || true; '
+                'BCTL=$(command -v brightnessctl || true); [ -n "$BCTL" ] && chmod u+s "$BCTL" 2>/dev/null || true; '
+                'mkdir -p /etc/udev/rules.d; '
+                'printf \'ACTION=="add|change", SUBSYSTEM=="backlight", RUN+="/bin/chmod 0666 /sys/class/backlight/%k/brightness"\\n\' > /etc/udev/rules.d/90-backlight.rules; '
+                'printf \'ACTION=="add|change", SUBSYSTEM=="leds", KERNEL=="*kbd_backlight*", RUN+="/bin/chmod 0666 /sys/class/leds/%k/brightness"\\n\' >> /etc/udev/rules.d/90-backlight.rules; '
+                'udevadm control --reload-rules 2>/dev/null || true; '
+                'udevadm trigger --subsystem-match=backlight 2>/dev/null || true; '
+                'usermod -a -G video "$1" 2>/dev/null || true'
             )
             try:
-                res = subprocess.run(cmd, shell=True)
+                res = subprocess.run(["pkexec", "bash", "-c", priv_script, "_", user_name])
                 if res.returncode == 0:
                     QMessageBox.information(self, "Permissions Granted", "Rootless hardware backlight access has been successfully configured!\nThe hardware slider now directly controls physical panel brightness.")
                     if self.perm_banner:
@@ -786,6 +794,7 @@ def launch_gui():
                 # If hardware backlight write failed (e.g. antiX/MX rootless permissions),
                 # seamlessly fallback to universal software dimming so the screen STILL adjusts!
                 b_val = max(MIN_SOFTWARE_BRIGHTNESS, min(1.0, val / 100.0))
+                clamped_pct = int(round(b_val * 100))
                 for d in self.displays:
                     d["brightness"] = b_val
                     DisplayManager.apply_display_settings(d["name"], b_val, d["gamma"])
@@ -793,8 +802,8 @@ def launch_gui():
                         w = self.display_widgets[d["name"]]
                         if "soft_slider" in w:
                             w["soft_slider"].blockSignals(True)
-                            w["soft_slider"].setValue(val)
-                            w["soft_label"].setText(f"{val}%")
+                            w["soft_slider"].setValue(clamped_pct)
+                            w["soft_label"].setText(f"{clamped_pct}%")
                             w["soft_slider"].blockSignals(False)
 
             if self.link_checkbox.isChecked():
@@ -870,12 +879,22 @@ def launch_gui():
                         w["warmth_slider"].blockSignals(False)
 
         def on_rgb_slider_changed(self, val: int, disp_name: str, label: QLabel, channel: int):
-            label.setText(f"{val / 100.0:.2f}")
+            gamma_val = val / 100.0
+            label.setText(f"{gamma_val:.2f}")
             target_displays = self.displays if self.link_checkbox.isChecked() else [d for d in self.displays if d["name"] == disp_name]
+            slider_key = ("r_slider", "g_slider", "b_slider")[channel]
+            label_key = ("r_label", "g_label", "b_label")[channel]
 
             for d in target_displays:
-                d["gamma"][channel] = val / 100.0
+                d["gamma"][channel] = gamma_val
                 DisplayManager.apply_display_settings(d["name"], d["brightness"], d["gamma"])
+                if self.link_checkbox.isChecked() and d["name"] in self.display_widgets:
+                    w = self.display_widgets[d["name"]]
+                    if w[slider_key] != self.sender():
+                        w[slider_key].blockSignals(True)
+                        w[slider_key].setValue(val)
+                        w[label_key].setText(f"{gamma_val:.2f}")
+                        w[slider_key].blockSignals(False)
 
         def apply_preset(self, preset_key: str):
             if preset_key not in PRESETS:
@@ -954,8 +973,14 @@ def launch_gui():
                 QMessageBox.warning(self, "Save Error", "Failed to save configuration profile.")
 
         def apply_saved_dict(self, data: Dict):
-            if "hw_backlight" in data and self.hw_devices:
-                HardwareBacklightManager.set_backlight_percent(data["hw_backlight"])
+            if "link_displays" in data:
+                self.link_checkbox.blockSignals(True)
+                self.link_checkbox.setChecked(bool(data["link_displays"]))
+                self.link_checkbox.blockSignals(False)
+
+            hw_pct = data.get("hw_backlight")
+            if hw_pct is not None and self.hw_devices:
+                HardwareBacklightManager.set_backlight_percent(hw_pct)
 
             disp_map = data.get("displays", {})
             for d in self.displays:
@@ -966,13 +991,56 @@ def launch_gui():
                     g = cfg.get("gamma", [1.0, 1.0, 1.0])
                     d["brightness"] = b
                     d["warmth"] = w
-                    d["gamma"] = g
+                    d["gamma"] = list(g)
                     DisplayManager.apply_display_settings(d["name"], b, g)
 
                     if d["name"] in self.display_widgets:
                         dw = self.display_widgets[d["name"]]
-                        dw["soft_slider"].setValue(int(round(b * 100)))
+                        if hw_pct is not None and "hw_slider" in dw:
+                            dw["hw_slider"].blockSignals(True)
+                            dw["hw_slider"].setValue(int(hw_pct))
+                            dw["hw_label"].setText(f"{int(hw_pct)}%")
+                            dw["hw_slider"].blockSignals(False)
+
+                        b_pct = int(round(b * 100))
+                        dw["soft_slider"].blockSignals(True)
+                        dw["soft_slider"].setValue(b_pct)
+                        dw["soft_label"].setText(f"{b_pct}%")
+                        dw["soft_slider"].blockSignals(False)
+
+                        dw["warmth_slider"].blockSignals(True)
                         dw["warmth_slider"].setValue(w)
+                        dw["warmth_label"].setText("0% (Daylight 6500K)" if w == 0 else f"{w}%")
+                        dw["warmth_slider"].blockSignals(False)
+
+                        for idx, (s_key, l_key) in enumerate((("r_slider", "r_label"), ("g_slider", "g_label"), ("b_slider", "b_label"))):
+                            g_ch = g[idx] if idx < len(g) else 1.0
+                            dw[s_key].blockSignals(True)
+                            dw[s_key].setValue(int(round(g_ch * 100)))
+                            dw[l_key].setText(f"{g_ch:.2f}")
+                            dw[s_key].blockSignals(False)
+            self.update_tray_tooltip()
+
+        def eventFilter(self, obj, event):
+            if hasattr(self, "tray_icon") and obj is self.tray_icon and event.type() == QtCore.QEvent.Type.Wheel:
+                delta = event.angleDelta().y() if hasattr(event, "angleDelta") else 0
+                if delta != 0 and self.displays:
+                    step = 5 if delta > 0 else -5
+                    cur_pct = int(round(self.displays[0]["brightness"] * 100))
+                    new_pct = max(int(MIN_SOFTWARE_BRIGHTNESS * 100), min(int(MAX_SOFTWARE_BRIGHTNESS * 100), cur_pct + step))
+                    target = self.displays if self.link_checkbox.isChecked() else [self.displays[0]]
+                    for d in target:
+                        d["brightness"] = new_pct / 100.0
+                        DisplayManager.apply_display_settings(d["name"], d["brightness"], d["gamma"])
+                        if d["name"] in self.display_widgets:
+                            w = self.display_widgets[d["name"]]
+                            w["soft_slider"].blockSignals(True)
+                            w["soft_slider"].setValue(new_pct)
+                            w["soft_label"].setText(f"{new_pct}%")
+                            w["soft_slider"].blockSignals(False)
+                    self.update_tray_tooltip()
+                    return True
+            return super().eventFilter(obj, event)
 
         def setup_tray(self):
             if not QSystemTrayIcon.isSystemTrayAvailable():
@@ -1007,6 +1075,7 @@ def launch_gui():
 
             self.tray_icon.setContextMenu(tray_menu)
             self.tray_icon.activated.connect(self.on_tray_activated)
+            self.tray_icon.installEventFilter(self)
             self.tray_icon.show()
             self.update_tray_tooltip()
 
@@ -1118,13 +1187,43 @@ def run_cli(args):
         print(f"[✓] Applied preset '{p['name']}' ({p['desc']})")
         return
 
-    # Adjust Software Brightness (set, inc, dec)
+    modified = False
+
+    # Adjust Hardware Backlight (works even on VT/Wayland without X11 DISPLAY)
+    if args.hw_set is not None:
+        if HardwareBacklightManager.set_backlight_percent(args.hw_set):
+            print(f"[✓] Set hardware backlight to {max(MIN_HW_BACKLIGHT, min(MAX_HW_BACKLIGHT, args.hw_set))}%")
+        else:
+            print("[-] Error: Failed to set hardware backlight (check permissions or --fix-permissions).")
+            sys.exit(1)
+        modified = True
+
+    if args.hw_inc is not None:
+        if not hw_devices:
+            print("[-] Error: No hardware backlight device detected.")
+            sys.exit(1)
+        cur = hw_devices[0]["percent"]
+        target_pct = min(MAX_HW_BACKLIGHT, cur + args.hw_inc)
+        HardwareBacklightManager.set_backlight_percent(target_pct)
+        print(f"[✓] Increased hardware backlight to {target_pct}%")
+        modified = True
+
+    if args.hw_dec is not None:
+        if not hw_devices:
+            print("[-] Error: No hardware backlight device detected.")
+            sys.exit(1)
+        cur = hw_devices[0]["percent"]
+        target_pct = max(MIN_HW_BACKLIGHT, cur - args.hw_dec)
+        HardwareBacklightManager.set_backlight_percent(target_pct)
+        print(f"[✓] Decreased hardware backlight to {target_pct}%")
+        modified = True
+
+    # Adjust Software Brightness / Warmth (requires connected X11 displays)
+    needs_x11 = any(x is not None for x in (args.set, args.inc, args.dec, args.warmth))
     target_displays = [d for d in displays if (not args.display or d["name"] == args.display)]
-    if not target_displays:
+    if needs_x11 and not target_displays:
         print("[-] Error: No matching display connected.")
         sys.exit(1)
-
-    modified = False
 
     if args.set is not None:
         val = max(10, min(150, args.set)) / 100.0
@@ -1147,26 +1246,6 @@ def run_cli(args):
             new_val = max(MIN_SOFTWARE_BRIGHTNESS, min(MAX_SOFTWARE_BRIGHTNESS, d["brightness"] - delta))
             DisplayManager.apply_display_settings(d["name"], new_val, d["gamma"])
             print(f"[✓] Decreased {d['name']} brightness: {int(round(new_val * 100))}%")
-        modified = True
-
-    # Adjust Hardware Backlight
-    if args.hw_set is not None:
-        HardwareBacklightManager.set_backlight_percent(args.hw_set)
-        print(f"[✓] Set hardware backlight to {args.hw_set}%")
-        modified = True
-
-    if args.hw_inc is not None:
-        if hw_devices:
-            cur = hw_devices[0]["percent"]
-            HardwareBacklightManager.set_backlight_percent(cur + args.hw_inc)
-            print(f"[✓] Increased hardware backlight to {min(100, cur + args.hw_inc)}%")
-        modified = True
-
-    if args.hw_dec is not None:
-        if hw_devices:
-            cur = hw_devices[0]["percent"]
-            HardwareBacklightManager.set_backlight_percent(cur - args.hw_dec)
-            print(f"[✓] Decreased hardware backlight to {max(1, cur - args.hw_dec)}%")
         modified = True
 
     # Adjust Warmth

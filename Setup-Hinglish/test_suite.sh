@@ -95,6 +95,28 @@ run_test "Hinglish suggestion: 'pratham' -> 'प्रथम'" "node -e '
   if (!cands.includes(\"प्रथम\")) process.exit(1);
 '"
 
+run_test "Hinglish regression: gyaan/faayda/kanoon/priya/rishi/shriman/Tamatar" "node -e '
+  require(\"${APP_DIR}/words.js\");
+  const engine = require(\"${APP_DIR}/transliterate.js\");
+  const checks = [
+    [\"gyaan\", \"ज्ञान\"],
+    [\"faayda\", \"फ़ाय्दा\"],
+    [\"kaanoon\", \"कानून\"],
+    [\"kanoon\", \"कनून\"],
+    [\"priya\", \"प्रिया\"],
+    [\"rishi\", \"ऋशि\"],
+    [\"shriman\", \"श्रिमन\"],
+    [\"Tamatar\", \"टमतर\"]
+  ];
+  for (const [word, expected] of checks) {
+    const cands = engine.getSuggestions(word);
+    if (!cands.includes(expected)) {
+      console.error(\"Failed:\", word, \"got:\", cands);
+      process.exit(1);
+    }
+  }
+'"
+
 # 5. DOM & File Integrity
 run_test "index.html has editorArea textarea" "grep -q 'id=\"editorArea\"' ${APP_DIR}/index.html"
 run_test "index.html has suggestionsBox" "grep -q 'id=\"suggestionsBox\"' ${APP_DIR}/index.html"

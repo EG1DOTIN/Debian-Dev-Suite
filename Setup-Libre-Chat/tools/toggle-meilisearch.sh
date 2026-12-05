@@ -98,13 +98,17 @@ enable_meilisearch() {
     fi
 
     mkdir -p "$MEILI_DATA_DIR"
+    if [ -f "$ENV_FILE" ]; then
+        cp -p "$ENV_FILE" "${ENV_FILE}.bak.$(date +%F_%H%M%S)"
+    fi
+    cp -p "$COMPOSE_FILE" "${COMPOSE_FILE}.bak.$(date +%F_%H%M%S)"
 
     # 1. Update .env with MEILI_MASTER_KEY if not already present
     if [ -f "$ENV_FILE" ]; then
         if ! grep -q "^MEILI_MASTER_KEY=" "$ENV_FILE" 2>/dev/null; then
             print_info "Generating 256-bit MeiliSearch master encryption key..."
             local key
-            key=$(openssl rand -hex 16 2>/dev/null || python3 -c "import secrets; print(secrets.token_hex(16))")
+            key=$(openssl rand -hex 32 2>/dev/null || python3 -c "import secrets; print(secrets.token_hex(32))")
             echo "" >> "$ENV_FILE"
             echo "# MeiliSearch In-App Search Integration (Strict Localhost, Zero Telemetry)" >> "$ENV_FILE"
             echo "SEARCH=true" >> "$ENV_FILE"
@@ -213,16 +217,13 @@ EOF
         print_pass "Configured MeiliSearch service in docker-compose.yml"
     fi
 
-    # 3. Also update template compose file in repository if running from repo
-    for candidate in "${MODULE_DIR}/docker-compose.yml" "${SCRIPT_DIR}/docker-compose.yml"; do
-        if [ -f "$candidate" ] && [ "$candidate" != "$COMPOSE_FILE" ]; then
-            cp -f "$COMPOSE_FILE" "$candidate"
-        fi
-    done
-
-    # 4. Start containers
+    # 3. Start containers (support both Docker Compose v2 and v1)
     print_info "Restarting Docker Compose stack with MeiliSearch enabled..."
-    (cd "$DATA_DIR" && docker compose up -d)
+    if docker compose version >/dev/null 2>&1; then
+        (cd "$DATA_DIR" && docker compose up -d)
+    else
+        (cd "$DATA_DIR" && docker-compose up -d)
+    fi
 
     echo
     print_pass "MeiliSearch daemon is ACTIVE on http://127.0.0.1:7700!"
@@ -240,6 +241,7 @@ disable_meilisearch() {
     check_docker
 
     if [ -f "$ENV_FILE" ]; then
+        cp -p "$ENV_FILE" "${ENV_FILE}.bak.$(date +%F_%H%M%S)"
         sed -i 's|^SEARCH=.*|SEARCH=false|g' "$ENV_FILE"
         print_pass "Set SEARCH=false in .env"
     fi
@@ -254,6 +256,7 @@ disable_meilisearch() {
 
     # Revert compose file to standard dual stack (librechat + mongodb)
     if [ -f "$COMPOSE_FILE" ]; then
+        cp -p "$COMPOSE_FILE" "${COMPOSE_FILE}.bak.$(date +%F_%H%M%S)"
         local current_restart="unless-stopped"
         if grep -q -E 'restart:\s*("no"|no)' "$COMPOSE_FILE"; then
             current_restart='"no"'
@@ -313,14 +316,12 @@ EOF
         print_pass "Reverted docker-compose.yml to standard lightweight configuration."
     fi
 
-    for candidate in "${MODULE_DIR}/docker-compose.yml" "${SCRIPT_DIR}/docker-compose.yml"; do
-        if [ -f "$candidate" ] && [ "$candidate" != "$COMPOSE_FILE" ]; then
-            cp -f "$COMPOSE_FILE" "$candidate"
-        fi
-    done
-
     print_info "Restarting LibreChat..."
-    (cd "$DATA_DIR" && docker compose up -d)
+    if docker compose version >/dev/null 2>&1; then
+        (cd "$DATA_DIR" && docker compose up -d)
+    else
+        (cd "$DATA_DIR" && docker-compose up -d)
+    fi
 
     echo
     print_pass "MeiliSearch disabled successfully."
@@ -368,7 +369,7 @@ show_status() {
         print_pass "MeiliSearch container (librechat_meilisearch) is RUNNING"
         
         # Check HTTP health
-        if curl -s http://127.0.0.1:7700/health | grep -q "available"; then
+        if curl -s -m 2 http://127.0.0.1:7700/health | grep -q "available"; then
             print_pass "HTTP Health Check: 127.0.0.1:7700 is HEALTHY (available)"
         else
             print_warn "HTTP Health Check: Port 7700 is not responding yet (initializing...)"
@@ -379,8 +380,8 @@ show_status() {
         meili_key=$(grep "^MEILI_MASTER_KEY=" "$ENV_FILE" 2>/dev/null | cut -d= -f2 || echo "")
         if [ -n "$meili_key" ]; then
             local conv_count msg_count
-            conv_count=$(curl -s -H "Authorization: Bearer $meili_key" http://127.0.0.1:7700/indexes/convos/stats 2>/dev/null | grep -o '"numberOfDocuments":[0-9]*' | cut -d: -f2 || echo "N/A")
-            msg_count=$(curl -s -H "Authorization: Bearer $meili_key" http://127.0.0.1:7700/indexes/messages/stats 2>/dev/null | grep -o '"numberOfDocuments":[0-9]*' | cut -d: -f2 || echo "N/A")
+            conv_count=$(curl -s -m 2 -H "Authorization: Bearer $meili_key" http://127.0.0.1:7700/indexes/convos/stats 2>/dev/null | grep -o '"numberOfDocuments":[0-9]*' | cut -d: -f2 || echo "N/A")
+            msg_count=$(curl -s -m 2 -H "Authorization: Bearer $meili_key" http://127.0.0.1:7700/indexes/messages/stats 2>/dev/null | grep -o '"numberOfDocuments":[0-9]*' | cut -d: -f2 || echo "N/A")
             print_pass "Indexed in MeiliSearch: ${conv_count} conversations, ${msg_count} messages"
         fi
 

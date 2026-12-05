@@ -151,23 +151,23 @@ VBOX_VERSION="${DEFAULT_VERSION}"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -u|--user)
-            TARGET_USER="$2"
+            TARGET_USER="${2:?Option $1 requires a value}"
             shift 2
             ;;
         -v|--version)
-            VBOX_VERSION="$2"
+            VBOX_VERSION="${2:?Option $1 requires a value}"
             shift 2
             ;;
         -m|--method)
-            INSTALL_METHOD="$2"
+            INSTALL_METHOD="${2:?Option $1 requires a value}"
             shift 2
             ;;
         -p|--package-file)
-            LOCAL_PACKAGE="$2"
+            LOCAL_PACKAGE="${2:?Option $1 requires a value}"
             shift 2
             ;;
         -c|--checksum-file)
-            LOCAL_CHECKSUM="$2"
+            LOCAL_CHECKSUM="${2:?Option $1 requires a value}"
             shift 2
             ;;
         --with-extpack)
@@ -231,6 +231,8 @@ check_prerequisites() {
     if [[ -z "${TARGET_USER}" ]]; then
         if [[ -n "${SUDO_USER:-}" ]]; then
             TARGET_USER="${SUDO_USER}"
+        elif [[ -n "${PKEXEC_UID:-}" ]]; then
+            TARGET_USER="$(getent passwd "${PKEXEC_UID}" 2>/dev/null | cut -d: -f1 || echo "")"
         else
             TARGET_USER="$(logname 2>/dev/null || id -un 1000 2>/dev/null || echo "")"
         fi
