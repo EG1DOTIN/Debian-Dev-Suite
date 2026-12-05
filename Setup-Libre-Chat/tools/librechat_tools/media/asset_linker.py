@@ -200,15 +200,17 @@ def save_base64_data_to_file(
         clean_pref = Path(preferred_filename).name
         target = dest_dir / clean_pref
         if target.is_file():
-            return clean_pref
-        pref_stem = Path(clean_pref).stem.split("-")[0]
-        try:
-            for f in os.listdir(dest_dir):
-                if f.startswith(pref_stem) and f.endswith(ext):
-                    return f
-        except Exception:
-            pass
-        filename = clean_pref if "." in clean_pref else f"{clean_pref}{ext}"
+            try:
+                if target.read_bytes() == raw_bytes:
+                    return clean_pref
+            except Exception:
+                return clean_pref
+            # Same filename with different bytes: disambiguate using content hash
+            stem_name = Path(clean_pref).stem
+            suffix_name = Path(clean_pref).suffix or ext
+            filename = f"{stem_name}_{content_hash}{suffix_name}"
+        else:
+            filename = clean_pref if "." in clean_pref else f"{clean_pref}_{content_hash}{ext}"
     else:
         filename = f"gemini_img_{content_hash}{ext}"
 
@@ -233,16 +235,18 @@ def copy_takeout_image(
 
     dest_dir.mkdir(parents=True, exist_ok=True)
     filename = preferred_name or src_path.name
-
-    stem = src_path.stem.split("-")[0]
-    try:
-        for existing in os.listdir(dest_dir):
-            if existing == filename or existing.startswith(stem):
-                return existing
-    except Exception:
-        pass
-
     dest_file = dest_dir / filename
+    if dest_file.is_file():
+        try:
+            src_hash = hashlib.sha256(src_path.read_bytes()).hexdigest()[:16]
+            dst_hash = hashlib.sha256(dest_file.read_bytes()).hexdigest()[:16]
+            if src_hash == dst_hash:
+                return filename
+            filename = f"{Path(filename).stem}_{src_hash}{Path(filename).suffix}"
+            dest_file = dest_dir / filename
+        except Exception:
+            return filename
+
     if not dest_file.exists():
         shutil.copy2(src_path, dest_file)
     return filename

@@ -20,11 +20,11 @@ services:
       - TELEMETRY=false
       - DISABLE_TELEMETRY=true
       - CHECK_BALANCE=false
-      - ALLOW_REGISTRATION=true
+      - ALLOW_REGISTRATION=${ALLOW_REGISTRATION:-true}
       - ALLOW_SOCIAL_LOGIN=false
-      - SEARCH=true
+      - SEARCH=${SEARCH:-true}
       - MEILI_HOST=http://127.0.0.1:7700
-      - MEILI_MASTER_KEY=${MEILI_MASTER_KEY}
+      - MEILI_MASTER_KEY=${MEILI_MASTER_KEY:-}
     env_file:
       - .env
     volumes:
@@ -61,7 +61,7 @@ services:
     environment:
       - MEILI_HOST=http://127.0.0.1:7700
       - MEILI_HTTP_ADDR=127.0.0.1:7700
-      - MEILI_MASTER_KEY=${MEILI_MASTER_KEY}
+      - MEILI_MASTER_KEY=${MEILI_MASTER_KEY:-}
       - MEILI_NO_ANALYTICS=true
     volumes:
       - ./meili_data:/meili_data

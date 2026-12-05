@@ -7,6 +7,8 @@ Part of the Debian Dev Suite (100% Localhost Isolated).
 import os
 import re
 import json
+import shutil
+import hashlib
 import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -20,6 +22,7 @@ from ..media.image_encoder import guess_image_extension
 # Defaults
 MONGO_CONTAINER = "librechat_mongodb"
 MONGO_DB = "LibreChat"
+MONGO_URI = os.environ.get("MONGO_URI", f"mongodb://127.0.0.1:27017/{MONGO_DB}")
 
 JSON_BLOCK_PATTERN = re.compile(r"```(?:json)?\s*\{[\s\S]*?\"image_asset_pointer\"[\s\S]*?\}\s*```")
 CLEAN_PLACEHOLDER_PATTERN = re.compile(r"> 📷 \*\*Attached Image:\*\* `(file-[a-zA-Z0-9]+|file_[a-zA-Z0-9]+)`[^\n]*\n?")
@@ -29,13 +32,26 @@ BASE64_MD_PATTERN = re.compile(
 )
 
 
+def _mongo_cmd(js_code: str) -> List[str]:
+    """Build mongosh invocation supporting both Docker container and native host modes."""
+    if shutil.which("docker"):
+        try:
+            ps = subprocess.run(
+                ["docker", "ps", "--filter", f"name={MONGO_CONTAINER}", "--filter", "status=running", "-q"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=5
+            )
+            if ps.returncode == 0 and ps.stdout.strip():
+                return ["docker", "exec", MONGO_CONTAINER, "mongosh", "--quiet", MONGO_DB, "--eval", js_code]
+        except Exception:
+            pass
+    if shutil.which("mongosh"):
+        return ["mongosh", "--quiet", MONGO_URI, "--eval", js_code]
+    return ["docker", "exec", MONGO_CONTAINER, "mongosh", "--quiet", MONGO_DB, "--eval", js_code]
+
+
 def run_mongo_eval(js_code: str) -> Tuple[bool, str]:
-    """Execute a JavaScript command in MongoDB via docker exec mongosh."""
-    cmd = [
-        "docker", "exec", MONGO_CONTAINER,
-        "mongosh", "--quiet", MONGO_DB,
-        "--eval", js_code
-    ]
+    """Execute a JavaScript command in MongoDB via container or native mongosh."""
+    cmd = _mongo_cmd(js_code)
     try:
         res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
         return True, res.stdout.strip()
@@ -47,18 +63,19 @@ def run_mongo_eval(js_code: str) -> Tuple[bool, str]:
 
 def query_mongodb(js_script: str) -> Optional[Any]:
     """Execute a JavaScript query against MongoDB and parse JSON output."""
-    cmd = [
-        "docker", "exec", MONGO_CONTAINER,
-        "mongosh", "--quiet", MONGO_DB,
-        "--eval", js_script
-    ]
+    cmd = _mongo_cmd(js_script)
     try:
         proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
         out = proc.stdout.strip()
         if not out:
             return None
         return json.loads(out)
-    except Exception:
+    except subprocess.CalledProcessError as e:
+        if e.stderr:
+            print_warn(f"MongoDB query error: {e.stderr.strip().splitlines()[-1]}")
+        return None
+    except Exception as e:
+        print_warn(f"MongoDB connection error: {e}")
         return None
 
 
@@ -122,6 +139,7 @@ def sanitize_mongodb_base64_images(images_dir: Path, dry_run: bool = False) -> T
     files_on_disk = [f for f in os.listdir(images_dir) if not f.startswith(".")] if images_dir.is_dir() else []
     updated_count = 0
     images_extracted = 0
+    bulk_updates: List[Tuple[str, str]] = []
 
     for msg in messages:
         msg_id = msg.get("messageId")
@@ -133,27 +151,29 @@ def sanitize_mongodb_base64_images(images_dir: Path, dry_run: bool = False) -> T
         if not matches:
             continue
 
-        seen_stems = set()
+        seen_hashes = set()
         new_text = orig_text
 
         # Process replacements from end to start to preserve slice offsets
         for match in reversed(matches):
             alt = match.group(1) or match.group(3) or "Attached Image"
             b64_uri = match.group(2) or match.group(4)
+            uri_hash = hashlib.sha256(b64_uri.encode("utf-8", errors="replace")).hexdigest()[:16]
             clean_alt = alt.replace("Attached Image:", "").strip()
-            stem = Path(clean_alt).stem.split("-")[0]
+            stem = Path(clean_alt).stem.split("-")[0].strip() if clean_alt else ""
 
-            if stem in seen_stems:
+            if uri_hash in seen_hashes:
                 new_text = new_text[:match.start()] + "" + new_text[match.end():]
             else:
-                seen_stems.add(stem)
-                disk_matches = [f for f in files_on_disk if f.startswith(stem) or stem in f]
+                seen_hashes.add(uri_hash)
+                disk_matches = [f for f in files_on_disk if stem and len(stem) >= 4 and f.startswith(stem)]
                 if disk_matches:
                     matched_file = disk_matches[0]
                 else:
-                    saved_file = save_base64_data_to_file(b64_uri, images_dir, preferred_filename=clean_alt)
-                    matched_file = saved_file or f"{stem}.png"
-                    files_on_disk.append(matched_file)
+                    saved_file = save_base64_data_to_file(b64_uri, images_dir, preferred_filename=clean_alt or None)
+                    matched_file = saved_file or f"gemini_img_{uri_hash}.png"
+                    if matched_file not in files_on_disk:
+                        files_on_disk.append(matched_file)
                     images_extracted += 1
 
                 replacement = f"\n\n[![Attached Image: {matched_file}](/images/{matched_file})](/images/{matched_file})\n\n"
@@ -163,17 +183,21 @@ def sanitize_mongodb_base64_images(images_dir: Path, dry_run: bool = False) -> T
 
         if new_text != orig_text:
             if not dry_run:
-                js_update = f"""
-                db.messages.updateOne(
-                    {{ messageId: {json.dumps(msg_id)} }},
-                    {{ $set: {{ text: {json.dumps(new_text)} }} }}
-                );
-                """
-                success, _ = run_mongo_eval(js_update)
-                if success:
-                    updated_count += 1
+                bulk_updates.append((msg_id, new_text))
             else:
                 updated_count += 1
+
+    if bulk_updates and not dry_run:
+        ops = [
+            {"updateOne": {"filter": {"messageId": mid}, "update": {"$set": {"text": txt}}}}
+            for mid, txt in bulk_updates
+        ]
+        for i in range(0, len(ops), 100):
+            batch = ops[i:i + 100]
+            js_bulk = f"db.messages.bulkWrite({json.dumps(batch)});"
+            success, _ = run_mongo_eval(js_bulk)
+            if success:
+                updated_count += len(batch)
 
     return updated_count, images_extracted
 
@@ -215,6 +239,7 @@ def link_mongodb_messages(images_dir: Path, clean_placeholders: bool = False, cl
 
     # 1. Resolve raw ChatGPT image asset pointers
     messages = get_all_target_messages()
+    bulk_link_updates: List[Tuple[str, str]] = []
     for msg in messages:
         msg_id = msg.get("messageId")
         orig_text = msg.get("text", "")
@@ -247,17 +272,21 @@ def link_mongodb_messages(images_dir: Path, clean_placeholders: bool = False, cl
 
         if modified and new_text != orig_text:
             if not dry_run:
-                js_update = f"""
-                db.messages.updateOne(
-                    {{ messageId: {json.dumps(msg_id)} }},
-                    {{ $set: {{ text: {json.dumps(new_text)} }} }}
-                );
-                """
-                success, _ = run_mongo_eval(js_update)
-                if success:
-                    updated_count += 1
+                bulk_link_updates.append((msg_id, new_text))
             else:
                 updated_count += 1
+
+    if bulk_link_updates and not dry_run:
+        ops = [
+            {"updateOne": {"filter": {"messageId": mid}, "update": {"$set": {"text": txt}}}}
+            for mid, txt in bulk_link_updates
+        ]
+        for i in range(0, len(ops), 100):
+            batch = ops[i:i + 100]
+            js_bulk = f"db.messages.bulkWrite({json.dumps(batch)});"
+            success, _ = run_mongo_eval(js_bulk)
+            if success:
+                updated_count += len(batch)
 
     # 2. Resolve Gemini Base64 embedded images
     b64_updated, b64_extracted = sanitize_mongodb_base64_images(images_dir, dry_run=dry_run)

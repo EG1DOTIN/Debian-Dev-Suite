@@ -429,9 +429,9 @@ do_install() {
     if ! command -v conky >/dev/null 2>&1; then
         log_info "Conky binary not found. Installing conky-all package via apt..."
         if [ "$EUID" -eq 0 ]; then
-            apt-get update -y && apt-get install -y conky-all
+            apt-get update && apt-get install -y conky-all
         elif command -v sudo >/dev/null 2>&1; then
-            sudo apt-get update -y && sudo apt-get install -y conky-all
+            sudo apt-get update && sudo apt-get install -y conky-all
         else
             log_error "Conky is not installed. Please install it using: sudo apt install conky-all"
             exit 1

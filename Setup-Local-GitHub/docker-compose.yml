@@ -17,18 +17,16 @@
 #   docker compose down
 # ==============================================================================
 
-version: '3.8'
-
 services:
   forgejo:
     image: codeberg.org/forgejo/forgejo:16.0.5
     container_name: forgejo-localhost
     restart: unless-stopped
     
-    # Run with standard non-root UID/GID
+    # Run with standard non-root UID/GID (override via USER_UID/USER_GID env)
     environment:
-      - USER_UID=1000
-      - USER_GID=1000
+      - USER_UID=${USER_UID:-1000}
+      - USER_GID=${USER_GID:-1000}
       
       # App Basics
       - FORGEJO__APP_NAME=Localhost Git Forge (Strictly Private)

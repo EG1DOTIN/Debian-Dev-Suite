@@ -26,12 +26,17 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TARGET_USER="${SUDO_USER:-$USER}"
+TARGET_USER="${SUDO_USER:-}"
+if [ -z "$TARGET_USER" ] && [ -n "${PKEXEC_UID:-}" ]; then
+    TARGET_USER="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f1 || true)"
+fi
+TARGET_USER="${TARGET_USER:-${USER:-$(id -un)}}"
 TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || echo "${HOME:-/home/$TARGET_USER}")"
 CANONICAL_DATA_DIR="$TARGET_HOME/.local/share/dev-setups/librechat"
 DATA_DIR="${LIBRECHAT_DATA_DIR:-$CANONICAL_DATA_DIR}"
 
 PID_FILE="${DATA_DIR}/librechat_local_server.pid"
+LOG_FILE="${DATA_DIR}/librechat_native.log"
 ENV_FILE="${DATA_DIR}/.env"
 COMPOSE_FILE="${DATA_DIR}/docker-compose.yml"
 CONFIG_YAML="${DATA_DIR}/librechat.yaml"
@@ -307,7 +312,6 @@ open_in_browser() {
 # Status Dashboard
 # -------------------------------------------------------------------------
 show_status() {
-    migrate_legacy_data
     print_header "LibreChat Localhost Status Dashboard"
 
     # 1. LibreChat Web Interface
@@ -425,6 +429,7 @@ install_docker_mode() {
 # -------------------------------------------------------------------------
 install_native_mode() {
     print_header "Deploying LibreChat via Native Node.js"
+    ensure_data_dir
 
     if ! has_node; then
         print_fail "Node.js (v20+) and npm are required for native mode."
@@ -499,7 +504,7 @@ start_native_server() {
     fi
 
     print_info "Starting LibreChat native server in background..."
-    nohup npm --prefix "$APP_DIR" run backend > /tmp/librechat.log 2>&1 &
+    nohup npm --prefix "$APP_DIR" run backend > "$LOG_FILE" 2>&1 &
     local s_pid=$!
     echo "$s_pid" > "$PID_FILE"
 
@@ -510,7 +515,7 @@ start_native_server() {
         open_in_browser
     else
         print_fail "Server failed to start. Last log lines:"
-        tail -n 20 /tmp/librechat.log || true
+        tail -n 20 "$LOG_FILE" || true
         exit 1
     fi
 }
@@ -591,6 +596,8 @@ stop_service() {
 view_logs() {
     if has_docker && (docker ps -a 2>/dev/null | grep -q "librechat_app"); then
         run_compose logs -f --tail=100
+    elif [ -f "$LOG_FILE" ]; then
+        tail -f -n 100 "$LOG_FILE"
     elif [ -f "/tmp/librechat.log" ]; then
         tail -f -n 100 /tmp/librechat.log
     else
@@ -600,8 +607,8 @@ view_logs() {
 
 install_desktop_launcher() {
     print_info "Installing desktop menu launcher and local CLI command..."
-    local bin_dir="${HOME}/.local/bin"
-    local apps_dir="${HOME}/.local/share/applications"
+    local bin_dir="${TARGET_HOME}/.local/bin"
+    local apps_dir="${TARGET_HOME}/.local/share/applications"
 
     mkdir -p "${bin_dir}" "${apps_dir}"
 
@@ -845,6 +852,9 @@ case "$ACTION" in
         ;;
     uninstall)
         stop_service
-        print_info "To completely remove all data, run: rm -rf ${DATA_DIR}"
+        rm -f "${TARGET_HOME}/.local/bin/librechat-localhost" "${TARGET_HOME}/.local/share/applications/librechat.desktop" "${TARGET_HOME}/.config/autostart/librechat.desktop"
+        print_pass "Removed LibreChat launcher, desktop shortcut, and autostart entry."
+        print_info "Database and chat history preserved in: ${DATA_DIR}"
+        print_info "To purge all chat data as well, run: rm -rf ${DATA_DIR}"
         ;;
 esac

@@ -10,11 +10,11 @@
   // Consonant definitions with virama (half-consonant base)
   const CONSONANTS = {
     // Special conjuncts
-    'ksh': 'क्ष', 'ksha': 'क्ष',
-    'tr': 'त्र',  'tra': 'त्र',
-    'gy': 'ज्ञ',  'gya': 'ज्ञ',
-    'jny': 'ज्ञ', 'jnya': 'ज्ञ',
-    'shr': 'श्र', 'shra': 'श्र',
+    'ksh': 'क्ष',
+    'tr': 'त्र',
+    'gy': 'ज्ञ',
+    'jny': 'ज्ञ',
+    'shr': 'श्र',
 
     // Aspirated and complex consonants
     'kh': 'ख', 'gh': 'घ',
@@ -27,9 +27,9 @@
 
     // Basic consonants
     'k': 'क', 'g': 'ग', 'ng': 'ङ',
-    'j': 'ज', 'z': 'ज़', 'za': 'ज़',
+    'j': 'ज', 'z': 'ज़',
     't': 'त', 'd': 'द', 'n': 'न',
-    'p': 'प', 'f': 'फ़', 'fa': 'फ़', 'b': 'ब', 'm': 'म',
+    'p': 'प', 'f': 'फ़', 'b': 'ब', 'm': 'म',
     'y': 'य', 'r': 'र', 'l': 'ल', 'v': 'व', 'w': 'व',
     's': 'स', 'h': 'ह',
     'T': 'ट', 'D': 'ड', 'N': 'ण', 'R': 'ड़',
@@ -52,7 +52,7 @@
     'aa': 'ा', 'a': '',
     'ee': 'ी', 'ii': 'ी', 'i': 'ि',
     'oo': 'ू', 'uu': 'ू', 'u': 'ु',
-    'ri': 'ृ', 'ree': 'ृ',
+    'ree': 'ृ',
     'ai': 'ै', 'e': 'े',
     'au': 'ौ', 'ou': 'ौ', 'o': 'ो'
   };
@@ -69,20 +69,18 @@
   function phoneticConvert(input, opts) {
     if (!input) return '';
     const options = opts || {};
-    let text = input.trim().toLowerCase();
+    // Preserve uppercase retroflex keys T, D, N, R while normalizing remaining letters
+    let text = input.trim().replace(/[A-Z]/g, (ch) => ('TDNR'.includes(ch) ? ch : ch.toLowerCase()));
     let result = '';
     let i = 0;
     const len = text.length;
 
     while (i < len) {
-      // Check for standalone/starting independent vowels if at start or previous was vowel
-      const isStartOrVowelFollower = (i === 0) || (result.length > 0 && isVowelChar(result[result.length - 1]));
-
       // 1. Try multi-char consonant matches (longest match first)
       let matchedConsonant = null;
       let matchLen = 0;
 
-      const testPatterns = ['shra', 'ksha', 'jnya', 'jny', 'ksh', 'chh', 'shh', 'gya', 'tra', 'dhh', 'thh', 'kh', 'gh', 'ch', 'jh', 'th', 'dh', 'ph', 'bh', 'sh', 'rh', 'ng', 'gy', 'tr', 'za', 'fa', 'k', 'g', 'c', 'j', 'z', 't', 'd', 'n', 'p', 'f', 'b', 'm', 'y', 'r', 'l', 'v', 'w', 's', 'h', 'q'];
+      const testPatterns = ['jny', 'ksh', 'shr', 'chh', 'shh', 'dhh', 'thh', 'kh', 'gh', 'ch', 'jh', 'th', 'dh', 'ph', 'bh', 'sh', 'rh', 'ng', 'gy', 'tr', 'T', 'D', 'N', 'R', 'k', 'g', 'c', 'j', 'z', 't', 'd', 'n', 'p', 'f', 'b', 'm', 'y', 'r', 'l', 'v', 'w', 's', 'h', 'q'];
 
       for (const pat of testPatterns) {
         if (text.startsWith(pat, i)) {
@@ -99,7 +97,7 @@
         let matchedMatra = null;
         let matraLen = 0;
 
-        const matraPatterns = ['ree', 'ri', 'aa', 'ee', 'ii', 'oo', 'uu', 'ai', 'au', 'ou', 'a', 'i', 'u', 'e', 'o'];
+        const matraPatterns = ['ree', 'aa', 'ee', 'ii', 'oo', 'uu', 'ai', 'au', 'ou', 'a', 'i', 'u', 'e', 'o'];
         for (const mPat of matraPatterns) {
           if (text.startsWith(mPat, i)) {
             matchedMatra = MATRAS[mPat];
@@ -117,13 +115,14 @@
           if (i < len && (text[i] === 'n' || text[i] === 'm')) {
             const nextIdx = i + 1;
             const isEnd = (nextIdx === len);
-            const isConsonantFollower = (nextIdx < len && !['a','e','i','o','u'].includes(text[nextIdx]));
+            const isConsonantFollower = (nextIdx < len && !['a','e','i','o','u'].includes(text[nextIdx].toLowerCase()));
+            const nasalSlice = text.slice(i - matraLen, i + 1).toLowerCase();
 
             // If 'm' is at the very end of word, in Hindi it is usually 'म' (e.g. 'shyam' -> 'श्याम', 'pratham' -> 'प्रथम')
             if (text[i] === 'm' && isEnd) {
               // Don't treat as anusvara, let the next loop handle 'm' as consonant
-            } else if (text[i] === 'n' && (text.endsWith('aan') || text.endsWith('ain') || text.endsWith('on') || text.endsWith('un'))) {
-              // Nasalized vowels like 'haan', 'main', 'kyun', 'auron' -> anusvara
+            } else if (text[i] === 'n' && isEnd && ['ain', 'on', 'un'].includes(nasalSlice)) {
+              // Nasalized final vowels like 'main', 'hain', 'kyun', 'auron' -> anusvara
               result += ANUSVARA;
               i++;
             } else if (isConsonantFollower) {
@@ -234,12 +233,18 @@
     }
 
     // 3. Phonetic Rule-based transliteration
-    const phoneticBase = phoneticConvert(cleanWord);
+    const phoneticBase = phoneticConvert(rawWord);
     if (phoneticBase && !candidates.includes(phoneticBase)) {
       candidates.push(phoneticBase);
     }
 
     // 4. Common phonetic alternatives
+    if (cleanWord.startsWith('ri') && phoneticBase.startsWith('रि')) {
+      const rishiForm = 'ऋ' + phoneticBase.slice(2);
+      if (!candidates.includes(rishiForm) && candidates.length < 5) {
+        candidates.push(rishiForm);
+      }
+    }
     // e.g. Anusvara variations (बिंदु vs चन्द्रबिंदु)
     if (phoneticBase.includes('ं')) {
       const chandra = phoneticBase.replace(/ं/g, 'ँ');

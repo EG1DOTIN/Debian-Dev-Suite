@@ -97,6 +97,7 @@ Examples:
         result_data = to_claude_format(all_conversations, folder_prefix=folder_prefix)
 
     output_path = os.path.abspath(os.path.expanduser(args.output))
+    os.makedirs(os.path.dirname(output_path), exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as f:
         json.dump(result_data, f, indent=2, ensure_ascii=False)
 

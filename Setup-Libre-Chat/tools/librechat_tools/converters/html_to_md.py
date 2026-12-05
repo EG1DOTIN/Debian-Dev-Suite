@@ -102,7 +102,8 @@ def html_to_markdown(
         alt, data_uri = svg_to_data_uri(m.group(0))
         idx = len(svg_blocks)
         if images_dest_dir:
-            dest_file = save_base64_data_to_file(data_uri, images_dest_dir, preferred_filename="diagram.svg")
+            svg_hash = __import__("hashlib").sha256(m.group(0).encode("utf-8", errors="replace")).hexdigest()[:12]
+            dest_file = save_base64_data_to_file(data_uri, images_dest_dir, preferred_filename=f"diagram_{svg_hash}.svg")
             if dest_file:
                 svg_blocks.append(f"\n\n[![{alt}](/images/{dest_file})](/images/{dest_file})\n\n")
                 return f"__SVG_BLOCK_{idx}__"
@@ -254,6 +255,14 @@ def html_to_markdown(
 
         img_url = src if src.startswith(("/images/", "http://", "https://", "data:")) else f"/images/{src}"
         return f"\n\n[![{alt}]({img_url})]({img_url})\n\n"
+
+    # 12b. Links wrapping images (<a ...><img ...></a> -> convert inner img without double-wrapping link)
+    s = re.sub(
+        r"<a\s+[^>]*href=[\"\'](.*?)[\"\'][^>]*>\s*(<img\s+[^>]*>)\s*</a>",
+        lambda m: m.group(2),
+        s,
+        flags=re.DOTALL | re.IGNORECASE
+    )
 
     s = re.sub(r"<img\s+[^>]*src=[\"\'](.*?)[\"\'][^>]*alt=[\"\'](.*?)[\"\'][^>]*>", img_sub, s, flags=re.DOTALL | re.IGNORECASE)
     s = re.sub(r"<img\s+[^>]*src=[\"\'](.*?)[\"\'][^>]*>", img_sub, s, flags=re.DOTALL | re.IGNORECASE)

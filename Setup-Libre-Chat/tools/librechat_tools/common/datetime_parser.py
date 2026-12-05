@@ -89,7 +89,8 @@ def parse_iso_or_text_time(time_str: Optional[Any] = None) -> float:
     if not time_str:
         return datetime.now().timestamp()
 
-    clean = re.sub(r"[\u202f\xa0\.]", " ", str(time_str)).strip()
+    clean = re.sub(r"[\u202f\xa0]", " ", str(time_str)).strip()
+    clean = re.sub(r"(?<!\d)\.(?!\d)", " ", clean).strip()
     clean_norm = re.sub(r"\bSept\b", "Sep", clean, flags=re.IGNORECASE)
     clean_no_tz = re.sub(r"\s+(?:[A-Z]{2,5}|[+-]\d{2}:?\d{2})$", "", clean_norm).strip()
 
@@ -157,14 +158,12 @@ def parse_iso_or_text_time(time_str: Optional[Any] = None) -> float:
                 month = MONTH_MAP[w_low]
                 break
 
-        numbers = [int(n) for n in re.findall(r"\b\d{1,2}\b", clean)]
-        time_nums = [int(t_match.group(1)), int(t_match.group(2))] if t_match else []
-        if t_match and t_match.group(3):
-            time_nums.append(int(t_match.group(3)))
+        clean_no_time = clean.replace(t_match.group(0), " ") if t_match else clean
+        numbers = [int(n) for n in re.findall(r"\b\d{1,2}\b", clean_no_time)]
 
         cand_days = []
         for n in numbers:
-            if 1 <= n <= 31 and n not in time_nums:
+            if 1 <= n <= 31:
                 cand_days.append(n)
 
         if month is not None:

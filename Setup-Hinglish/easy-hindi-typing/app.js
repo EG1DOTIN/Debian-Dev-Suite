@@ -41,6 +41,23 @@
   let currentFontSize = 20;
   let toastTimer = null;
 
+  // Safe localStorage helpers (guards strict privacy/quota modes)
+  function safeStorageGet(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function safeStorageSet(key, value) {
+    try {
+      localStorage.setItem(key, value);
+    } catch (_) {
+      // Ignore storage quota / disabled storage errors cleanly
+    }
+  }
+
   // Initialize App
   function init() {
     loadSavedSettings();
@@ -123,7 +140,6 @@
 
   // Calculate pixel coordinates of cursor
   function getCaretCoordinates() {
-    syncMirrorStyles();
     const text = editor.value;
     const caretPos = editor.selectionStart;
 
@@ -388,6 +404,7 @@
     editor.selectionStart = newPos;
     editor.selectionEnd = newPos;
 
+    hideSuggestions();
     updateStats();
     saveDraft();
   }
@@ -471,13 +488,13 @@
     currentFontSize = Math.max(14, Math.min(36, currentFontSize + delta));
     editor.style.fontSize = currentFontSize + 'px';
     currentFontSizeSpan.textContent = currentFontSize + 'px';
-    localStorage.setItem('easyHindiFontSize', currentFontSize);
+    safeStorageSet('easyHindiFontSize', currentFontSize);
     syncMirrorStyles();
   }
 
   // Theme Management
   function initTheme() {
-    const savedTheme = localStorage.getItem('easyHindiTheme') || 'dark';
+    const savedTheme = safeStorageGet('easyHindiTheme') || 'dark';
     setTheme(savedTheme);
   }
 
@@ -489,7 +506,7 @@
 
   function setTheme(theme) {
     document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('easyHindiTheme', theme);
+    safeStorageSet('easyHindiTheme', theme);
     if (theme === 'dark') {
       moonIcon.classList.remove('hidden');
       sunIcon.classList.add('hidden');
@@ -548,20 +565,23 @@
 
   // Local Storage Save/Restore
   function saveDraft() {
-    localStorage.setItem('easyHindiDraft', editor.value);
+    safeStorageSet('easyHindiDraft', editor.value);
   }
 
   function loadSavedSettings() {
-    const savedDraft = localStorage.getItem('easyHindiDraft');
+    const savedDraft = safeStorageGet('easyHindiDraft');
     if (savedDraft) {
       editor.value = savedDraft;
     }
 
-    const savedFontSize = localStorage.getItem('easyHindiFontSize');
+    const savedFontSize = safeStorageGet('easyHindiFontSize');
     if (savedFontSize) {
-      currentFontSize = parseInt(savedFontSize, 10);
-      editor.style.fontSize = currentFontSize + 'px';
-      currentFontSizeSpan.textContent = currentFontSize + 'px';
+      const parsed = parseInt(savedFontSize, 10);
+      if (!Number.isNaN(parsed)) {
+        currentFontSize = Math.max(14, Math.min(36, parsed));
+        editor.style.fontSize = currentFontSize + 'px';
+        currentFontSizeSpan.textContent = currentFontSize + 'px';
+      }
     }
   }
 

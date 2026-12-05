@@ -11,7 +11,7 @@ Part of the **[Debian Dev Suite](https://github.com/)**.
 ## Key Features
 
 ### 1. Visual Installation & Health Audit
-- **Real-Time Module Discovery**: Scans all 16 Debian-Dev-Suite modules asynchronously and categorizes each into:
+- **Real-Time Module Discovery**: Scans all 17 Debian-Dev-Suite modules asynchronously and categorizes each into:
   - 🟢 **INSTALLED**: Active, configured, and verified.
   - 🟡 **PARTIAL**: Installed but requires configuration (e.g. dotfiles, stopped service).
   - ⚪ **AVAILABLE**: Not yet installed, ready for 1-click installation.
@@ -36,7 +36,7 @@ Part of the **[Debian Dev Suite](https://github.com/)**.
   - 💬 **LibreChat Web UI** (`http://127.0.0.1:3080`)
   - 🐙 **Localhost Forgejo** (`http://127.0.0.1:3000`)
   - ☀️ **Brightness Controller GUI**
-  - 🇮🇳 **Easy Hindi Typing Web App** (`http://127.0.0.1:45678`)
+  - 🇮🇳 **Easy Hindi Typing Web App** (`http://127.0.0.1:8765`)
   - 📦 **VirtualBox VM Manager**
   - ☁️ **Google Drive Folder** (`~/GoogleDrive`)
 

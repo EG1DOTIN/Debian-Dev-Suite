@@ -15,14 +15,19 @@
 #   ./doctor.sh --help
 #
 
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SUITE_VERSION="$(cat "${SCRIPT_DIR}/../VERSION" 2>/dev/null || cat "${SCRIPT_DIR}/VERSION" 2>/dev/null || echo "1.0.0")"
 
 # Dynamic User & Target Home Lookup (Zero hardcoding, dual-root/user safe)
-TARGET_USER="${SUDO_USER:-$USER}"
-TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || echo "${HOME:-/home/$TARGET_USER}")"
+if [ -n "${PKEXEC_UID:-}" ]; then
+    TARGET_USER="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f1 || echo "${SUDO_USER:-${USER:-$(id -un)}}")"
+else
+    TARGET_USER="${SUDO_USER:-${USER:-$(id -un)}}"
+fi
+TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || true)"
+[ -n "$TARGET_HOME" ] || TARGET_HOME="${HOME:-/home/$TARGET_USER}"
 
 # ---------------------------------------------------------------------------
 # Terminal Colors & Styling
@@ -81,8 +86,8 @@ if [[ "${1:-}" == "--help" ]] || [[ "${1:-}" == "-h" ]]; then
     echo "  ./doctor.sh [OPTION]"
     echo
     echo -e "${BOLD}Options:${RESET}"
-    echo "  (no arguments)       Run full master diagnostic audit of OS, hardware & modules"
-    echo "  --help, -h           Display this help manual"
+    echo "  (no arguments), --status, -s  Run full master diagnostic audit of OS, hardware & modules"
+    echo "  --help, -h                    Display this help manual"
     echo
     echo -e "${BOLD}Description:${RESET}"
     echo "  Read-only hardware, GPU, memory, clock, and suite module verification."
@@ -106,7 +111,7 @@ print_section "1. Operating System & Environment"
 
 if [ -f /etc/os-release ]; then
     . /etc/os-release
-    OS_NAME="${PRETTY_NAME:-$NAME}"
+    OS_NAME="${PRETTY_NAME:-${NAME:-Linux}}"
     check_result "PASS" "Distribution" "$OS_NAME"
 else
     check_result "WARN" "Distribution" "Generic Linux (/etc/os-release not found)"
@@ -159,7 +164,7 @@ if echo "$CPU_FLAGS" | grep -qw "aes"; then VECTOR_EXTS="$VECTOR_EXTS AES-NI"; f
 if echo "$CPU_FLAGS" | grep -qw "pclmulqdq" || echo "$CPU_FLAGS" | grep -qw "pclmul"; then VECTOR_EXTS="$VECTOR_EXTS PCLMUL"; fi
 
 if [ -n "$VECTOR_EXTS" ]; then
-    check_result "PASS" "Vector Instructions" "$VECTOR_EXTS"
+    check_result "PASS" "Vector Instructions" "${VECTOR_EXTS# }"
 else
     check_result "WARN" "Vector Instructions" "Legacy CPU (SSE2/SSSE3 only). Lacks AVX/SSE4.2 (Use Setup-LLAMA-CPP-LEGACY for local AI)."
 fi
@@ -218,10 +223,17 @@ fi
 # ---------------------------------------------------------------------------
 print_section "5. Debian-Dev-Suite Modules Verification"
 
-# 1. Setup-LLAMA-CPP
+# 1. Setup-LLAMA-CPP (and Legacy)
 if [ -x "$TARGET_HOME/llama.cpp/build/bin/llama-cli" ]; then
     MODEL_COUNT=$(find "$TARGET_HOME/models" -maxdepth 2 -type f -name "*.gguf" 2>/dev/null | wc -l || echo 0)
-    check_result "PASS" "Setup-LLAMA-CPP" "Installed at ~/llama.cpp ($MODEL_COUNT .gguf models in ~/models)"
+    if curl -s -m 1 "http://127.0.0.1:8080/health" >/dev/null 2>&1 || curl -s -m 1 "http://127.0.0.1:8080/v1/models" >/dev/null 2>&1; then
+        check_result "PASS" "Setup-LLAMA-CPP" "Installed at ~/llama.cpp & server active on :8080 ($MODEL_COUNT .gguf models)"
+    else
+        check_result "PASS" "Setup-LLAMA-CPP" "Installed at ~/llama.cpp ($MODEL_COUNT .gguf models in ~/models)"
+    fi
+elif [ -x "$TARGET_HOME/llama.cpp-legacy/build/bin/llama-cli" ]; then
+    MODEL_COUNT=$(find "$TARGET_HOME/models" -maxdepth 2 -type f -name "*.gguf" 2>/dev/null | wc -l || echo 0)
+    check_result "PASS" "Setup-LLAMA-CPP-LEGACY" "Installed at ~/llama.cpp-legacy ($MODEL_COUNT .gguf models)"
 else
     check_result "INFO" "Setup-LLAMA-CPP" "Not installed (cd Setup-LLAMA-CPP or Setup-LLAMA-CPP-LEGACY && ./setup-LLAMA.CPP.sh --install)"
 fi
@@ -229,7 +241,7 @@ fi
 # 2. Setup-Dev-Tools
 DEV_TOOLS_INSTALLED=0
 for tool in rg fzf eza zoxide lazygit uv fnm docker lazydocker ai; do
-    if command -v "$tool" >/dev/null 2>&1 || [ -x "$TARGET_HOME/.local/bin/$tool" ]; then
+    if command -v "$tool" >/dev/null 2>&1 || [ -x "$TARGET_HOME/.local/bin/$tool" ] || ([ "$tool" = "fnm" ] && [ -x "$TARGET_HOME/.local/share/fnm/fnm" ]); then
         DEV_TOOLS_INSTALLED=$((DEV_TOOLS_INSTALLED + 1))
     fi
 done
@@ -268,8 +280,12 @@ fi
 
 # 5. Setup-Geany
 if command -v geany >/dev/null 2>&1; then
-    THEME_COUNT=$(find "$TARGET_HOME/.config/geany/colorschemes" -type f 2>/dev/null | wc -l || echo 0)
-    check_result "PASS" "Setup-Geany" "Installed ($THEME_COUNT dark themes detected)"
+    THEME_COUNT=$(find "$TARGET_HOME/.config/geany/colorschemes" -type f -name "*.conf" 2>/dev/null | wc -l || echo 0)
+    if [ "$THEME_COUNT" -gt 0 ]; then
+        check_result "PASS" "Setup-Geany" "Installed ($THEME_COUNT dark themes configured)"
+    else
+        check_result "WARN" "Setup-Geany" "Geany binary installed, but 0 Setup-Geany dark themes in ~/.config/geany/colorschemes"
+    fi
 else
     check_result "INFO" "Setup-Geany" "Not installed (cd Setup-Geany && ./setup-geany.sh --install)"
 fi
@@ -315,17 +331,16 @@ else
 fi
 
 # 11. Setup-Hinglish
-EASY_HINDI_SCRIPT="$SCRIPT_DIR/../Setup-Hinglish/easy-hindi-typing.sh"
 if [ -f "/usr/share/m17n/hi-itrans.mim" ] && command -v ibus >/dev/null 2>&1; then
     check_result "PASS" "Setup-Hinglish" "Active (IBus + GNU m17n table + Easy Hindi Typing localhost app)"
-elif [ -f "$TARGET_HOME/.local/bin/hinglish-launch" ] || [ -f "$TARGET_HOME/.local/bin/hinglish-pad" ] || [ -x "$EASY_HINDI_SCRIPT" ]; then
+elif [ -x "$TARGET_HOME/.local/bin/hinglish-launch" ] || [ -x "$TARGET_HOME/.local/bin/easy-hindi-typing" ] || [ -f "$TARGET_HOME/.local/share/dev-setups/easy-hindi-typing/server.py" ]; then
     check_result "PASS" "Setup-Hinglish" "Configured (Easy Hindi Typing localhost app + dedicated launchers)"
 else
     check_result "INFO" "Setup-Hinglish" "Available in Setup-Hinglish/hinglish-to-hindi-typing.sh"
 fi
 
 # 12. Setup-Brightness
-if command -v brightness-controller >/dev/null 2>&1 || [ -x "$TARGET_HOME/.local/bin/brightness-controller" ] || [ -x "$SCRIPT_DIR/../Setup-Brightness/brightness-controller" ] || [ -x "$SCRIPT_DIR/../Setup-Brightness/brightness-controller.py" ]; then
+if command -v brightness-controller >/dev/null 2>&1 || [ -x "$TARGET_HOME/.local/bin/brightness-controller" ] || [ -x "/usr/local/bin/brightness-controller" ]; then
     check_result "PASS" "Setup-Brightness" "Active (Standalone GUI/CLI + X11 RandR + Hardware Backlight)"
 else
     check_result "INFO" "Setup-Brightness" "Available in Setup-Brightness/setup-brightness.sh"
@@ -345,7 +360,7 @@ if curl -s -m 1 "http://127.0.0.1:3080" >/dev/null 2>&1 || (command -v ss >/dev/
     check_result "PASS" "Setup-Libre-Chat" "Active & running on http://127.0.0.1:3080 (0 Telemetry, Local AI)"
 elif command -v docker >/dev/null 2>&1 && docker ps --filter "name=librechat_app" --filter "status=running" 2>/dev/null | grep -q librechat_app; then
     check_result "PASS" "Setup-Libre-Chat" "Containers active (Initializing / Ready on http://127.0.0.1:3080)"
-elif [ -d "$TARGET_HOME/.local/share/dev-setups/librechat" ] || [ -f "$SCRIPT_DIR/../Setup-Libre-Chat/.env" ] || [ -d "$SCRIPT_DIR/../Setup-Libre-Chat/LibreChat" ] || [ -f "$SCRIPT_DIR/../Setup-Libre-Chat/docker-compose.yml" ]; then
+elif [ -d "$TARGET_HOME/.local/share/dev-setups/librechat" ] || [ -f "$SCRIPT_DIR/../Setup-Libre-Chat/.env" ] || [ -d "$SCRIPT_DIR/../Setup-Libre-Chat/LibreChat" ]; then
     check_result "INFO" "Setup-Libre-Chat" "Configured & ready (currently stopped, start via: ./Setup-Libre-Chat/setup-librechat.sh --start)"
 else
     check_result "INFO" "Setup-Libre-Chat" "Available in Setup-Libre-Chat/setup-librechat.sh"

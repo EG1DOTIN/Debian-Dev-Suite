@@ -17,10 +17,10 @@
 #   ./setup-tmux.sh --help
 #
 
-set -e
+set -euo pipefail
 
 # Security Guardrail: Prevent running directly as pure root
-if [ "$EUID" -eq 0 ] && [ -z "${SUDO_USER:-}" ]; then
+if [ "${EUID:-$(id -u)}" -eq 0 ] && [ -z "${SUDO_USER:-}" ] && [ -z "${PKEXEC_UID:-}" ]; then
     echo -e "\033[0;31m✖ [SECURITY ERROR] Do not run this script directly as root!\033[0m"
     echo "  Tmux configurations belong in your regular user's home (~/.tmux.conf)."
     echo "  Please run: ./setup-tmux.sh"
@@ -37,7 +37,12 @@ RESET="\033[0m"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Dynamic User & Target Home Lookup (Zero hardcoding, dual-root/user safe)
-TARGET_USER="${SUDO_USER:-$USER}"
+TARGET_USER="${SUDO_USER:-}"
+if [ -z "$TARGET_USER" ] && [ -n "${PKEXEC_UID:-}" ]; then
+    TARGET_USER="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f1 || true)"
+fi
+TARGET_USER="${TARGET_USER:-${USER:-$(id -un)}}"
+TARGET_GROUP="$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")"
 TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || echo "${HOME:-/home/$TARGET_USER}")"
 
 TARGET_CONF="$TARGET_HOME/.tmux.conf"
@@ -58,7 +63,7 @@ do_install() {
     echo "1. Checking tmux installation..."
     if ! command -v tmux >/dev/null 2>&1; then
         echo "Root privileges required to install tmux package via APT..."
-        sudo apt update -y && sudo apt install -y tmux
+        sudo apt update && sudo apt install -y tmux
         echo "  [OK] tmux installed."
     else
         echo "  [OK] tmux is already installed (0 root commands needed)."
@@ -67,23 +72,24 @@ do_install() {
     echo "2. Deploying ~/.tmux.conf..."
     if [ -f "$TARGET_CONF" ]; then
         echo -e "  ${YELLOW}Existing ~/.tmux.conf detected. Creating backup at $TARGET_HOME/.tmux.conf.bak...${RESET}"
-        cp "$TARGET_CONF" "$TARGET_HOME/.tmux.conf.bak"
+        cp -p "$TARGET_CONF" "$TARGET_HOME/.tmux.conf.bak"
     fi
 
     cp "$SCRIPT_DIR/tmux.conf" "$TARGET_CONF"
-    if [ "$EUID" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
-        chown "$TARGET_USER:$TARGET_USER" "$TARGET_CONF" 2>/dev/null || true
+    if [ "${EUID:-$(id -u)}" -eq 0 ] && [ -n "${TARGET_USER:-}" ]; then
+        chown "$TARGET_USER:$TARGET_GROUP" "$TARGET_CONF" 2>/dev/null || true
         if [ -f "$TARGET_HOME/.tmux.conf.bak" ]; then
-            chown "$TARGET_USER:$TARGET_USER" "$TARGET_HOME/.tmux.conf.bak" 2>/dev/null || true
+            chown "$TARGET_USER:$TARGET_GROUP" "$TARGET_HOME/.tmux.conf.bak" 2>/dev/null || true
         fi
     fi
     echo -e "  ${GREEN}✓ Deployed ~/.tmux.conf${RESET}"
 
     echo "3. Configuring shell alias 'tm'..."
     if ! grep -q "alias tm=" "$BASHRC" 2>/dev/null; then
+        [ -f "$BASHRC" ] && cp -p "$BASHRC" "${BASHRC}.bak.$(date +%F_%H%M%S)"
         echo "$ALIAS_LINE" >> "$BASHRC"
-        if [ "$EUID" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
-            chown "$TARGET_USER:$TARGET_USER" "$BASHRC" 2>/dev/null || true
+        if [ "${EUID:-$(id -u)}" -eq 0 ] && [ -n "${TARGET_USER:-}" ]; then
+            chown "$TARGET_USER:$TARGET_GROUP" "$BASHRC" 2>/dev/null || true
         fi
         echo -e "  ${GREEN}✓ Added 'tm' alias to ~/.bashrc (attaches or starts tmux)${RESET}"
     fi
@@ -110,7 +116,7 @@ do_status() {
     print_header "Tmux Status"
     echo -n "  tmux installed : "
     if command -v tmux >/dev/null 2>&1; then
-        echo -e "${GREEN}$(which tmux) (v$(tmux -V | cut -d' ' -f2))${RESET}"
+        echo -e "${GREEN}$(command -v tmux) (v$(tmux -V | cut -d' ' -f2))${RESET}"
     else
         echo -e "${RED}Not installed${RESET}"
     fi
@@ -143,6 +149,7 @@ do_uninstall() {
     fi
 
     if grep -q "alias tm=" "$BASHRC" 2>/dev/null; then
+        cp -p "$BASHRC" "${BASHRC}.bak.$(date +%F_%H%M%S)"
         sed -i '/alias tm=/d' "$BASHRC"
         echo -e "  ${GREEN}✓ Removed 'tm' alias from ~/.bashrc${RESET}"
     fi

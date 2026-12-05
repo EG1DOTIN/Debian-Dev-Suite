@@ -22,10 +22,10 @@
 #   ./setup-LLAMA.CPP.sh --help
 #
 
-set -e
+set -euo pipefail
 
 # Security Guardrail: Prevent running directly as pure root
-if [ "$EUID" -eq 0 ] && [ -z "${SUDO_USER:-}" ]; then
+if [ "${EUID:-$(id -u)}" -eq 0 ] && [ -z "${SUDO_USER:-}" ] && [ -z "${PKEXEC_UID:-}" ]; then
     echo "✖ [SECURITY ERROR] Do not run this script directly as root!"
     echo "  LLM models and binaries belong strictly in your regular user's home (~/llama.cpp and ~/llama-bin)."
     echo "  Please run: ./setup-LLAMA.CPP.sh"
@@ -46,7 +46,11 @@ RESET="\033[0m"
 # ---------------------------------------------------------------------------
 # Dynamic User & Target Home Lookup (Zero hardcoding, dual-root/user safe)
 # ---------------------------------------------------------------------------
-TARGET_USER="${SUDO_USER:-$USER}"
+TARGET_USER="${SUDO_USER:-}"
+if [ -z "$TARGET_USER" ] && [ -n "${PKEXEC_UID:-}" ]; then
+    TARGET_USER="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f1 || true)"
+fi
+TARGET_USER="${TARGET_USER:-${USER:-$(id -un)}}"
 TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || echo "${HOME:-/home/$TARGET_USER}")"
 
 # ---------------------------------------------------------------------------
@@ -55,6 +59,9 @@ TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || echo "$
 LLAMA_DIR="$TARGET_HOME/llama.cpp"
 MODELS_DIR="$TARGET_HOME/models"
 BIN_DIR="$TARGET_HOME/llama-bin"
+USER_LOCAL_BIN="$TARGET_HOME/.local/bin"
+CURRENT_MODEL_FILE=""
+AUTO_YES=0
 
 # Base dependencies for compilation
 BASE_DEPENDENCIES=(git cmake build-essential curl ca-certificates pkg-config)
@@ -124,13 +131,20 @@ confirm_prompt() {
     local default="${2:-n}"
     local reply
 
+    if [ "$AUTO_YES" -eq 1 ]; then
+        return 0
+    fi
+    if [ ! -t 0 ]; then
+        [ "$default" = "y" ] && return 0 || return 1
+    fi
+
     if [ "$default" = "y" ]; then
         echo -en "${BOLD}$prompt [Y/n]: ${RESET}"
-        read -r reply
+        read -r reply || reply="y"
         reply="${reply:-y}"
     else
         echo -en "${BOLD}$prompt [y/N]: ${RESET}"
-        read -r reply
+        read -r reply || reply="n"
         reply="${reply:-n}"
     fi
 
@@ -179,6 +193,8 @@ detect_hardware() {
     HAS_NVIDIA_SMI=false
     HAS_NVCC=false
     HAS_VULKAN=false
+    NVIDIA_GPU_NAME="None"
+    NVIDIA_VRAM_MB="Unknown"
 
     if command -v nvidia-smi >/dev/null 2>&1; then
         HAS_NVIDIA_SMI=true
@@ -366,10 +382,34 @@ build_llama() {
             ;;
     esac
 
+    # Clear CMake cache if backend option changed since last build
+    if [ -f "$LLAMA_DIR/build/CMakeCache.txt" ]; then
+        local prev_backend="cpu"
+        if grep -q "GGML_CUDA:BOOL=ON" "$LLAMA_DIR/build/CMakeCache.txt" 2>/dev/null; then
+            prev_backend="cuda"
+        elif grep -q "GGML_VULKAN:BOOL=ON" "$LLAMA_DIR/build/CMakeCache.txt" 2>/dev/null; then
+            prev_backend="vulkan"
+        elif grep -q "GGML_BLAS:BOOL=ON" "$LLAMA_DIR/build/CMakeCache.txt" 2>/dev/null; then
+            prev_backend="openblas"
+        fi
+        if [ "$prev_backend" != "$CHOSEN_BACKEND" ]; then
+            print_info "Backend changed ($prev_backend -> $CHOSEN_BACKEND); clearing stale CMake cache..."
+            rm -rf "$LLAMA_DIR/build"
+        fi
+    fi
+
     print_info "Running CMake configuration: cmake ${CMAKE_FLAGS[*]}"
     cmake "${CMAKE_FLAGS[@]}"
 
+    local max_mem_jobs=1
+    if [ "${TOTAL_RAM_MB:-4096}" -gt 1500 ] 2>/dev/null; then
+        max_mem_jobs=$(( TOTAL_RAM_MB / 1500 ))
+    fi
     local BUILD_THREADS="${CPU_CORES:-2}"
+    if [ "$BUILD_THREADS" -gt "$max_mem_jobs" ]; then
+        BUILD_THREADS="$max_mem_jobs"
+    fi
+    [ "$BUILD_THREADS" -lt 1 ] && BUILD_THREADS=1
     print_info "Compiling with ${BUILD_THREADS} parallel threads (cmake --build build -j${BUILD_THREADS})..."
     cmake --build build --config Release -j"$BUILD_THREADS"
 
@@ -412,9 +452,14 @@ manage_model() {
         default_choice="2"
     fi
 
-    echo -en "${BOLD}Choose model option [1-3, Default: $default_choice]: ${RESET}"
-    read -r model_mode
-    model_mode="${model_mode:-$default_choice}"
+    local model_mode="$default_choice"
+    if [ -t 0 ] && [ "$AUTO_YES" -eq 0 ]; then
+        echo -en "${BOLD}Choose model option [1-3, Default: $default_choice]: ${RESET}"
+        read -r model_mode || model_mode="$default_choice"
+        model_mode="${model_mode:-$default_choice}"
+    else
+        [ "$existing_count" -gt 0 ] && model_mode="2" || model_mode="3"
+    fi
 
     case "$model_mode" in
         1)
@@ -433,13 +478,16 @@ manage_model() {
             echo
 
             local rec_model="2"
-            if [ "$TOTAL_RAM_MB" -ge 7000 ]; then
+            if [ "${TOTAL_RAM_MB:-4096}" -ge 7000 ]; then
                 rec_model="4"
             fi
 
-            echo -en "${BOLD}Select model to download [1-6, Default: $rec_model]: ${RESET}"
-            read -r selected_num
-            selected_num="${selected_num:-$rec_model}"
+            local selected_num="$rec_model"
+            if [ -t 0 ] && [ "$AUTO_YES" -eq 0 ]; then
+                echo -en "${BOLD}Select model to download [1-6, Default: $rec_model]: ${RESET}"
+                read -r selected_num || selected_num="$rec_model"
+                selected_num="${selected_num:-$rec_model}"
+            fi
 
             local dl_name dl_file dl_url
             case "$selected_num" in
@@ -460,11 +508,12 @@ manage_model() {
                 print_info "Downloading $dl_name..."
                 print_info "Source: $dl_url"
                 print_info "Destination: $target_path"
-                curl -L --progress-bar -o "$target_path" "$dl_url"
-                if [ -f "$target_path" ]; then
+                if curl -fSL --progress-bar -o "${target_path}.part" "$dl_url" && [ -s "${target_path}.part" ]; then
+                    mv "${target_path}.part" "$target_path"
                     print_success "Download complete: $target_path"
                     CURRENT_MODEL_FILE="$target_path"
                 else
+                    rm -f "${target_path}.part"
                     print_warning "Download could not be completed. You can download manually later."
                 fi
             fi
@@ -472,15 +521,22 @@ manage_model() {
 
         2)
             # Existing local model
-            echo
-            echo "Enter the full path to your existing .gguf file:"
-            echo -en "${BOLD}File path: ${RESET}"
-            read -r user_path
+            if [ -t 0 ] && [ "$AUTO_YES" -eq 0 ]; then
+                echo
+                echo "Enter the full path to your existing .gguf file (or press Enter for first detected):"
+                echo -en "${BOLD}File path: ${RESET}"
+                read -r user_path || user_path=""
+            else
+                user_path=""
+            fi
+            if [ -z "$user_path" ]; then
+                user_path="$(find "$MODELS_DIR" -maxdepth 2 -type f -name "*.gguf" 2>/dev/null | head -n1 || true)"
+            fi
 
             # Expand ~ if used
             user_path="${user_path/#\~/$TARGET_HOME}"
 
-            if [ -f "$user_path" ]; then
+            if [ -n "$user_path" ] && [ -f "$user_path" ]; then
                 print_success "Valid GGUF model located: $user_path"
                 CURRENT_MODEL_FILE="$user_path"
             else
@@ -499,12 +555,14 @@ manage_model() {
 # ---------------------------------------------------------------------------
 create_launchers() {
     print_section "Generating Convenience Launchers in $BIN_DIR"
-    mkdir -p "$BIN_DIR"
+    mkdir -p "$BIN_DIR" "$USER_LOCAL_BIN"
 
-    local model_path="${CURRENT_MODEL_FILE:-$MODELS_DIR/$MODEL_2_FILE}"
+    if [ -n "${CURRENT_MODEL_FILE:-}" ] && [ -f "$CURRENT_MODEL_FILE" ]; then
+        printf '%s\n' "$CURRENT_MODEL_FILE" > "$BIN_DIR/.default_model"
+    fi
     local default_ngl="0"
     if [ "$CHOSEN_BACKEND" = "cuda" ] || [ "$CHOSEN_BACKEND" = "vulkan" ]; then
-        if [ "$NVIDIA_VRAM_MB" != "Unknown" ] && [ "$NVIDIA_VRAM_MB" -le 2500 ] 2>/dev/null; then
+        if [ "${NVIDIA_VRAM_MB:-Unknown}" != "Unknown" ] && [ "${NVIDIA_VRAM_MB}" -le 2500 ] 2>/dev/null; then
             default_ngl="14"  # Safe default for 2GB VRAM GPUs (e.g. MX150/MX250/MX350/GTX 1050)
         else
             default_ngl="99"  # Offload all possible layers to GPU
@@ -522,6 +580,7 @@ TARGET_USER="${SUDO_USER:-$USER}"
 TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || echo "${HOME:-/home/$TARGET_USER}")"
 LLAMA_DIR="$TARGET_HOME/llama.cpp"
 MODELS_DIR="$TARGET_HOME/models"
+BIN_DIR="$TARGET_HOME/llama-bin"
 BIN="$LLAMA_DIR/build/bin/llama-cli"
 
 if [ ! -x "$BIN" ]; then
@@ -529,10 +588,14 @@ if [ ! -x "$BIN" ]; then
     exit 1
 fi
 
-# Auto-detect first available model if not set
+# Auto-detect configured default model, else first available .gguf
 MODEL="${MODEL:-}"
+if [ -z "$MODEL" ] && [ -f "$BIN_DIR/.default_model" ]; then
+    SAVED_MODEL="$(head -n1 "$BIN_DIR/.default_model" 2>/dev/null || true)"
+    [ -n "$SAVED_MODEL" ] && [ -f "$SAVED_MODEL" ] && MODEL="$SAVED_MODEL"
+fi
 if [ -z "$MODEL" ]; then
-    MODEL=$(find "$MODELS_DIR" -maxdepth 2 -type f -name "*.gguf" 2>/dev/null | head -n1)
+    MODEL=$(find "$MODELS_DIR" -maxdepth 2 -type f -name "*.gguf" 2>/dev/null | head -n1 || true)
 fi
 
 if [ -z "$MODEL" ] || [ ! -f "$MODEL" ]; then
@@ -578,6 +641,7 @@ TARGET_USER="${SUDO_USER:-$USER}"
 TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || echo "${HOME:-/home/$TARGET_USER}")"
 LLAMA_DIR="$TARGET_HOME/llama.cpp"
 MODELS_DIR="$TARGET_HOME/models"
+BIN_DIR="$TARGET_HOME/llama-bin"
 BIN="$LLAMA_DIR/build/bin/llama-server"
 
 if [ ! -x "$BIN" ]; then
@@ -586,8 +650,12 @@ if [ ! -x "$BIN" ]; then
 fi
 
 MODEL="${MODEL:-}"
+if [ -z "$MODEL" ] && [ -f "$BIN_DIR/.default_model" ]; then
+    SAVED_MODEL="$(head -n1 "$BIN_DIR/.default_model" 2>/dev/null || true)"
+    [ -n "$SAVED_MODEL" ] && [ -f "$SAVED_MODEL" ] && MODEL="$SAVED_MODEL"
+fi
 if [ -z "$MODEL" ]; then
-    MODEL=$(find "$MODELS_DIR" -maxdepth 2 -type f -name "*.gguf" 2>/dev/null | head -n1)
+    MODEL=$(find "$MODELS_DIR" -maxdepth 2 -type f -name "*.gguf" 2>/dev/null | head -n1 || true)
 fi
 
 if [ -z "$MODEL" ] || [ ! -f "$MODEL" ]; then
@@ -626,6 +694,8 @@ EOF
 
     sed -i "s/NGL_PLACEHOLDER/$default_ngl/g" "$BIN_DIR/run-llama-server"
     chmod +x "$BIN_DIR/run-llama-server"
+    ln -sf "$BIN_DIR/run-llama-cli" "$USER_LOCAL_BIN/run-llama-cli" 2>/dev/null || true
+    ln -sf "$BIN_DIR/run-llama-server" "$USER_LOCAL_BIN/run-llama-server" 2>/dev/null || true
     print_success "Created: $BIN_DIR/run-llama-server (Web UI & REST API)"
 
     # Suggest PATH addition in ~/.bashrc if not present
@@ -779,11 +849,12 @@ do_uninstall() {
     fi
 
     # 2. Launchers in ~/llama-bin
-    if [ -d "$BIN_DIR" ]; then
+    if [ -d "$BIN_DIR" ] || [ -L "$USER_LOCAL_BIN/run-llama-server" ] || [ -L "$USER_LOCAL_BIN/run-llama-cli" ]; then
         echo
         echo -e "Found helper launchers in: ${BOLD}$BIN_DIR${RESET}"
-        if confirm_prompt "Remove launcher directory $BIN_DIR?" "y"; then
+        if confirm_prompt "Remove launcher directory $BIN_DIR and ~/.local/bin symlinks?" "y"; then
             rm -rf "$BIN_DIR"
+            rm -f "$USER_LOCAL_BIN/run-llama-cli" "$USER_LOCAL_BIN/run-llama-server"
             print_success "Removed $BIN_DIR"
             removed_something=true
         fi
@@ -811,11 +882,12 @@ do_uninstall() {
     # 4. Optional dependency packages
     echo
     echo "Build dependencies may have been installed (e.g., cmake, build-essential, nvidia-cuda-toolkit, libvulkan-dev)."
-    if confirm_prompt "Would you like to review and remove dependency packages?" "n"; then
+    if [ -t 0 ] && confirm_prompt "Would you like to review and remove dependency packages?" "n"; then
         echo "Enter packages to remove (separated by spaces), or press Enter to skip:"
-        read -r custom_pkgs
-        if [ -n "$custom_pkgs" ]; then
-            sudo apt remove -y $custom_pkgs
+        local -a custom_pkgs=()
+        read -r -a custom_pkgs || true
+        if [ "${#custom_pkgs[@]}" -gt 0 ]; then
+            sudo apt remove -y "${custom_pkgs[@]}"
             sudo apt autoremove -y
             print_success "Removed specified packages."
             removed_something=true
@@ -883,12 +955,16 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --backend)
-            CLI_BACKEND="$2"
+            CLI_BACKEND="${2:?--backend requires a value}"
             shift 2
             ;;
         --model)
-            CLI_MODEL="$2"
+            CLI_MODEL="${2:?--model requires a value}"
             shift 2
+            ;;
+        --yes|-y)
+            AUTO_YES=1
+            shift
             ;;
         --help|-h)
             show_usage
