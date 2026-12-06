@@ -247,7 +247,7 @@ def build_top_parser() -> argparse.ArgumentParser:
         "--version",
         "-v",
         action="version",
-        version="LibreChat Tools Unified CLI v1.1.0 (Debian Dev Suite — 0 Telemetry)",
+        version="LibreChat Tools Unified CLI v1.2.0 (Debian Dev Suite — 0 Telemetry)",
     )
     parser.add_argument(
         "command",

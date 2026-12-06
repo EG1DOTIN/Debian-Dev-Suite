@@ -14,6 +14,7 @@ Run:
 """
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -21,13 +22,12 @@ APP_ROOT = Path(__file__).resolve().parent
 if str(APP_ROOT) not in sys.path:
     sys.path.insert(0, str(APP_ROOT))
 
-from src.constants import SUITE_VERSION, ensure_xdg_runtime_dir  # noqa: E402
-
-ensure_xdg_runtime_dir()
-
 try:
     from PySide6.QtWidgets import QApplication
 except ImportError as exc:
+    repo_venv = APP_ROOT.parent / ".venv" / "bin" / "python3"
+    if repo_venv.is_file() and os.access(repo_venv, os.X_OK) and sys.executable != str(repo_venv):
+        os.execv(str(repo_venv), [str(repo_venv)] + sys.argv)
     print(f"ERROR: PySide6 is required to run Debian Dev Suite Manager ({exc}).", file=sys.stderr)
     print("Please install PySide6 via apt:", file=sys.stderr)
     print(
@@ -35,6 +35,10 @@ except ImportError as exc:
         file=sys.stderr,
     )
     sys.exit(1)
+
+from src.constants import SUITE_VERSION, ensure_xdg_runtime_dir  # noqa: E402
+
+ensure_xdg_runtime_dir()
 
 from src import (  # noqa: E402
     MODULES_CONFIG,

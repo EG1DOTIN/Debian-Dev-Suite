@@ -1,6 +1,6 @@
-# Debian Dev Suite [![Version](https://img.shields.io/badge/version-v1.1.0-0284c7.svg?style=flat-square)](VERSION) [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg?style=flat-square)](LICENSE) [![Telemetry: 0](https://img.shields.io/badge/telemetry-0%20(zero)-emerald.svg?style=flat-square)](#) [![Platform](https://img.shields.io/badge/platform-Debian%20%7C%20MX%20Linux%20%7C%20antiX-crimson.svg?style=flat-square)](#)
+# Debian Dev Suite [![Version](https://img.shields.io/badge/version-v1.2.0-0284c7.svg?style=flat-square)](VERSION) [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg?style=flat-square)](LICENSE) [![Telemetry: 0](https://img.shields.io/badge/telemetry-0%20(zero)-emerald.svg?style=flat-square)](#) [![Platform](https://img.shields.io/badge/platform-Debian%20%7C%20MX%20Linux%20%7C%20antiX-crimson.svg?style=flat-square)](#)
 
-> **Current Release:** `v1.1.0` • Single Source of Truth: [`VERSION`](VERSION) • [Changelog & Fixes](docs/bug-fixes-and-enhanecments.md)
+> **Current Release:** `v1.2.0` • Single Source of Truth: [`VERSION`](VERSION) • [v1.2.0 Release Summary](docs/release-v1.2.0-summary.md) • [v1.1.0 Fixes](docs/bug-fixes-and-enhanecments.md)
 
 A modular, **ultra-lightweight, 100% open-source, secure**, and **privacy-focused (0 telemetry)** developer environment toolkit for **Debian, MX Linux, antiX, Ubuntu, Linux Mint, Devuan**, and all Debian-derived distributions.
 
@@ -14,7 +14,7 @@ Designed to turn any machine—from ultra-resource-constrained legacy hardware (
 
 ## 1-Click Visual Control Center & System Doctor
 
-### 🖥️ Master GUI Manager (`Debian Dev Suite Manager (v1.1.0)`)
+### 🖥️ Master GUI Manager (`Debian Dev Suite Manager (v1.2.0)`)
 Launch the modern graphical control center to visually inspect all components, trigger 1-click installations or clean uninstalls, watch live shell commands stream in an embedded terminal, and inspect individual module diagnostics:
 
 ![Debian Dev Suite Master GUI Manager](Setup-GUI-Manager/gui-manager-preview.png)
@@ -115,7 +115,7 @@ Every tool in this repository is strictly audited against our four non-negotiabl
 
 ```text
 Debian-Dev-Suite/
-├── VERSION                                  # Single source of truth version definition (v1.1.0)
+├── VERSION                                  # Single source of truth version definition (v1.2.0)
 ├── manager.sh                               # 1-Click root launcher for Master GUI Manager
 ├── doctor.sh                                # 1-Click root launcher for system & suite diagnostics
 ├── README.md                                # Master repository documentation & audit table
