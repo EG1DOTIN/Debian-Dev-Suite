@@ -612,10 +612,9 @@ manage_autostart() {
       if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
         if [[ ! -f "$SYSTEMD_SERVICE_FILE" ]]; then
           setup_systemd_service
-        else
-          systemctl --user daemon-reload 2>/dev/null || true
-          systemctl --user enable forgejo-localhost.service 2>/dev/null || true
         fi
+        systemctl --user daemon-reload 2>/dev/null || true
+        systemctl --user enable forgejo-localhost.service 2>/dev/null || true
         log_ok "Autostart is now ENABLED (Auto mode)."
         log_info "Forgejo will start automatically whenever you log in or boot."
       else

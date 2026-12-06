@@ -668,7 +668,7 @@ show_status()
     fi
 
     # 3. Check Rclone Remote Config
-    RCLONE_CONF="${HOME}/.config/rclone/rclone.conf"
+    RCLONE_CONF="${TARGET_HOME}/.config/rclone/rclone.conf"
     if [ -f "$RCLONE_CONF" ] && grep -q '\[gdrive\]' "$RCLONE_CONF" 2>/dev/null; then
         echo "  [✔] Remote 'gdrive'     : Configured in ~/.config/rclone/rclone.conf"
     elif [ -f "$RCLONE_CONF" ]; then
@@ -678,7 +678,7 @@ show_status()
     fi
 
     # 4. Check Mountpoint Directory
-    MOUNT_DIR="${HOME}/GoogleDrive"
+    MOUNT_DIR="${TARGET_HOME}/GoogleDrive"
     if [ -d "$MOUNT_DIR" ]; then
         echo "  [✔] Mount Directory     : $MOUNT_DIR exists"
     else
@@ -693,12 +693,64 @@ show_status()
     fi
 
     # 6. Check Helper Scripts
-    if [ -x "${HOME}/.local/bin/mount-gdrive" ]; then
-        echo "  [✔] Helper Shortcuts    : Available (~/.local/bin/mount-gdrive)"
+    if [ -x "${TARGET_HOME}/.local/bin/mount-gdrive" ] || [ -x "$BIN_DIR/mount-gdrive" ]; then
+        echo "  [✔] Helper Shortcuts    : Available (mount-gdrive)"
     fi
 
     echo
     echo "=================================================="
+}
+
+manage_autostart()
+{
+    ACTION="${1:-status}"
+    AUTOSTART_FILE="${TARGET_HOME}/.config/autostart/mount-gdrive.desktop"
+    STARTUP_FILE="${TARGET_HOME}/.desktop-session/startup"
+    case "$ACTION" in
+        enable|on|auto|--enable|--on|yes)
+            mkdir -p "${TARGET_HOME}/.config/autostart"
+            if [ -f "$AUTOSTART_FILE" ]; then
+                sed -i 's/^Hidden=.*/Hidden=false/' "$AUTOSTART_FILE" 2>/dev/null || true
+            else
+                cat > "$AUTOSTART_FILE" <<EOF
+[Desktop Entry]
+Type=Application
+Exec=$BIN_DIR/mount-gdrive
+Hidden=false
+NoDisplay=false
+X-GNOME-Autostart-enabled=true
+Name=Mount Google Drive
+Comment=Auto-mount Google Drive via Rclone on login
+EOF
+            fi
+            echo "  [OK] Google Drive auto-mount ENABLED ($AUTOSTART_FILE)."
+            ;;
+        disable|off|on-demand|manual|--disable|--off|no)
+            mkdir -p "${TARGET_HOME}/.config/autostart"
+            if [ -f "$AUTOSTART_FILE" ]; then
+                if grep -q '^Hidden=' "$AUTOSTART_FILE"; then
+                    sed -i 's/^Hidden=.*/Hidden=true/' "$AUTOSTART_FILE" 2>/dev/null || true
+                else
+                    echo "Hidden=true" >> "$AUTOSTART_FILE"
+                fi
+            fi
+            if [ -f "$STARTUP_FILE" ]; then
+                sed -i '/mount-gdrive/d' "$STARTUP_FILE" 2>/dev/null || true
+            fi
+            echo "  [OK] Google Drive set to MANUAL mount only."
+            ;;
+        status|--status)
+            if [ -f "$AUTOSTART_FILE" ] && ! grep -q '^Hidden=true' "$AUTOSTART_FILE" 2>/dev/null; then
+                echo "ENABLED"
+            else
+                echo "MANUAL"
+            fi
+            ;;
+        *)
+            echo "Usage: $0 --autostart [on|off|status]" >&2
+            exit 1
+            ;;
+    esac
 }
 
 ###############################################################################
@@ -708,6 +760,10 @@ show_status()
 case "${1:-}" in
     --status|-s|status)
         show_status
+        ;;
+
+    --autostart|autostart)
+        manage_autostart "${2:-status}"
         ;;
 
     --install|-i)

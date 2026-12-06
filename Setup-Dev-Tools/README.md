@@ -45,8 +45,8 @@ Every tool in this suite is audited against our strict four non-negotiable princ
 
 | Component | Selected Tools | License & FOSS Status | RAM / Resource Footprint | Security & Privacy (0 Telemetry) | Why It Is Useful (Advantage over Bloatware) |
 |---|---|---|---|---|---|
-| **CLI PowerTools** | `ripgrep` (`rg`), `fzf`, `bat`, `eza`, `zoxide` | **100% Open Source**<br>(MIT / Apache 2.0 / EUPL) | **0 MB idle RAM.** Compiled native Rust & Go static binaries. | **Zero Telemetry.** Pure offline file search & navigation; zero network communication during usage. | **10x faster than traditional grep/find/cat.** Provides instant fuzzy finding, colorized file listings with Git statuses, and smart folder jumping (`z`). |
-| **Git & LazyGit** | `lazygit`, clean diffs, sensible git config | **100% Open Source**<br>(MIT) | **~15 MB RAM** only while active. Instant startup. | **Zero Telemetry.** Reads local git repository status; no telemetry, tracking, or cloud account required. | **Replaces 600MB+ Electron Git GUIs** (GitKraken, VSCode Git). Stage hunks, resolve merge conflicts, and rebase interactively via fast keyboard shortcuts. |
+| **CLI PowerTools** | `ripgrep` (`rg`), `fzf`, `bat`, `fd`, `eza`, `zoxide`, `xh` | **100% Open Source**<br>(MIT / Apache 2.0 / EUPL) | **0 MB idle RAM.** Compiled native Rust & Go static binaries. | **Zero Telemetry.** Pure offline file search, API testing & navigation; zero tracking. | **Replaces slow grep/find & 300MB Postman.** Instant fuzzy finding, colorized files, smart navigation (`z`), and zero-bloat CLI HTTP requests (`xh`). |
+| **Git & LazyGit** | `lazygit`, `delta`, clean diffs, sensible git config | **100% Open Source**<br>(MIT) | **~15 MB RAM** only while active. Instant startup. | **Zero Telemetry.** Reads local git repository status; no telemetry, tracking, or cloud account required. | **Replaces 600MB+ Electron Git GUIs.** Stage hunks, read syntax-highlighted `delta` diffs, resolve merge conflicts, and rebase fast. |
 | **Dev Runtimes** | **Python:** `uv`<br>**Node.js:** `fnm`<br>**C/C++:** `build-essential` | **100% Open Source**<br>(Apache 2.0 / GPLv3 / MIT) | Native Rust binaries. Replaces slow Python `pip`/`venv` and sluggish `nvm`. | **Zero Telemetry.** `uv` has explicit offline caching. `fnm` contains no telemetry or phone-home pings. | **`uv` is 10–100x faster than pip/virtualenv.** `fnm` starts 40x faster than `nvm` without adding lag to terminal startups. |
 | **Containers** | Docker Engine (CE) / Rootless Podman + `lazydocker` | **100% Open Source**<br>(Apache 2.0 / MIT) | Native Linux daemon (~30-50MB RAM). **No 2GB Electron Docker Desktop.** | Isolated Linux cgroups & namespaces. Optional rootless daemon execution. | **Runs container workloads without freezing your system.** `lazydocker` provides a visual container/volume manager right in the terminal. |
 | **Local AI Copilot** | Standalone `ai` terminal tool wired to `llama.cpp` | **100% Open Source**<br>(MIT / Local Bash) | **0 MB extra RAM.** Communicates with existing local `llama-server` on `127.0.0.1:8080`. | **Absolute 0 Telemetry.** 100% offline localhost execution. No code or prompts leave your machine; zero cloud API keys needed. | **Replaces proprietary AI subscriptions** (GitHub Copilot). Ask terminal questions, explain error logs, and generate shell commands using your local LLM. |
@@ -68,10 +68,13 @@ Every tool in this suite is audited against our strict four non-negotiable princ
 - **`fzf`:** General-purpose fuzzy finder for files, processes, Git branches, and command history.
 - **`bat`:** Syntax-highlighted file viewer with Git modification markers and line numbering.
 - **`eza`:** Modern replacement for `ls` featuring file-type icons, Git status indicators, and tree viewing.
+- **`fd`:** Ultra-fast, intuitive alternative to `find` that respects `.gitignore`.
 - **`zoxide`:** Smart directory jumper that learns your habits (`z project` immediately jumps to `~/deep/path/project`).
+- **`xh`:** Lightweight Rust HTTP/API CLI tester for local/remote endpoints without Electron bloat.
 
 ### 2. Git Workflow & LazyGit TUI
 - **`lazygit`:** A lightning-fast, keyboard-driven terminal UI for Git. View branches, inspect diffs, stage individual lines/hunks, resolve conflicts, and stash with single keystrokes.
+- **`delta`:** Syntax-highlighted side-by-side Git diff pager configured automatically when installed.
 - **Safe Global Configurations:** Initializes default branch as `main`, sets sensible whitespace and color policies, and registers handy aliases (`git st`, `git lg`).
 
 ### 3. Developer Runtimes

@@ -76,8 +76,8 @@ Every tool in this repository is strictly audited against our four non-negotiabl
 | **System Doctor** (`doctor.sh`) | POSIX Bash + Linux `/proc` audit | **100% Open Source** (MIT) | **0 MB idle RAM.** Runs in milliseconds. | **Zero Telemetry.** 100% offline localhost execution. | Instant 1-click diagnostic audit of CPU, RAM, GPU, CMOS battery reset, and installed suite tools. |
 | **Setup-LLAMA-CPP (Standard)** | `llama.cpp` (C/C++), CUDA, Vulkan, CPU | **100% Open Source** (MIT) | Native C/C++ (~20-50MB runtime overhead + model). | **Absolute 0 Telemetry.** 100% offline local inference; no prompts or tokens ever leave your machine. | Replaces cloud AI subscriptions with local 1.5B–8B models, terminal chat, browser Web UI, and OpenAI REST API. |
 | **Setup-LLAMA-CPP-LEGACY** | `llama.cpp` (Safe SSE build flags) | **100% Open Source** (MIT) | Runs safely in **sub-4GB RAM** (e.g. 2GB–3GB) with swap. | **Zero Telemetry.** 100% offline local inference. | Prevents `Illegal Instruction` crashes on older CPUs lacking SSE4.2/AVX extensions (e.g. vintage dual-core PCs). |
-| **CLI PowerTools** | `ripgrep`, `fzf`, `bat`, `eza`, `zoxide` | **100% Open Source** (MIT / Apache / EUPL) | **0 MB idle RAM.** Compiled native Rust & Go static binaries. | **Zero Telemetry.** Pure offline file inspection; zero network calls. | **10x faster than grep/find/cat.** Instant fuzzy finding, modern visual directory listings, and smart jumping (`z`). |
-| **Git & LazyGit** | `lazygit`, clean diffs, sensible config | **100% Open Source** (MIT) | **~15 MB RAM** only while active. | **Zero Telemetry.** Reads local git repository status; no telemetry or accounts. | **Replaces 600MB+ Electron Git GUIs.** Keyboard staging of hunks/lines, interactive rebasing, and visual conflict resolution. |
+| **CLI PowerTools** | `ripgrep`, `fd`, `fzf`, `bat`, `eza`, `zoxide`, `xh` | **100% Open Source** (MIT / Apache / EUPL) | **0 MB idle RAM.** Compiled native Rust & Go static binaries. | **Zero Telemetry.** Pure offline file inspection & HTTP testing; zero network beacons. | **10x faster than grep/find/cat/curl.** Instant fuzzy finding, `fd` traversal, friendly HTTP requests (`xh`), and smart jumping (`z`). |
+| **Git & LazyGit** | `lazygit`, `git-delta`, clean diffs, sensible config | **100% Open Source** (MIT) | **~15 MB RAM** only while active. | **Zero Telemetry.** Reads local git repository status; no telemetry or accounts. | **Replaces 600MB+ Electron Git GUIs.** Syntax-highlighted side-by-side diffs (`delta`), keyboard staging, and visual conflict resolution. |
 | **Dev Runtimes** | **Python:** `uv`<br>**Node.js:** `fnm`<br>**C/C++:** `build-essential` | **100% Open Source** (Apache / GPLv3 / MIT) | Native Rust binaries. Instant execution. | **Zero Telemetry.** `uv` has offline caching; `fnm` has zero analytics. | **`uv` is 10–100x faster than pip.** `fnm` eliminates the 300ms shell startup lag caused by `nvm`. |
 | **Containers** | Docker Engine CE / Podman + `lazydocker` | **100% Open Source** (Apache / MIT) | Native Linux daemon (~30-50MB RAM). | Isolated Linux cgroups & namespaces. Optional rootless daemon. | **No 2GB Electron Docker Desktop.** Complete terminal visual dashboard for containers, logs, and volumes. |
 | **Local AI Copilot** | `ai` CLI tool (Bash + Python stdlib) | **100% Open Source** (MIT) | **0 MB extra RAM.** Wired to local `llama-server` on `127.0.0.1:8080`. | **Absolute 0 Telemetry.** 100% localhost; no cloud keys or network traffic. | Instant terminal Q&A, bash command generator (`ai -c`), and stdin log/code piping without sending code to cloud. |
@@ -94,6 +94,10 @@ Every tool in this repository is strictly audited against our four non-negotiabl
 | **Setup-Deep-Sleep** | Kernel ACPI S3 + TLP power management + systemd/SysVinit drop-ins | **100% Open Source** (GPL-3.0 / MIT) | **0 MB idle RAM.** Pure kernel & daemon power tuning. | **Absolute 0 Telemetry.** 100% offline hardware power rules; zero analytics. | Forces true S3 Suspend-to-RAM (`mem_sleep_default=deep`), eliminating overnight battery drain (down to ~1-2% over 8 hours), with dual systemd/SysVinit support and swap safety audit. |
 | **Setup-Libre-Chat** | LibreChat + MongoDB (Docker Compose or Native Node.js v20+) | **100% Open Source** (MIT) | **~80–150 MB RAM.** Standalone local web UI. | **100% Private (0 Telemetry).** Strict `127.0.0.1:3080` binding, 256-bit AES encryption keys, zero cloud tracking. | Replaces cloud AI subscriptions with a rich, self-hosted ChatGPT-style UI wired directly to local `llama.cpp` (`127.0.0.1:8080`), with message history, prompt branching, and full data sovereignty. |
 | **Setup-Detailed-Conkey** | Conky 1.10+ (Lua) + Linux sysfs/procfs | **100% Open Source** (GPL-3.0) | **~20–25 MB RAM.** Desktop overlay. | **100% Offline (0 Telemetry).** Reads local kernel statistics only; zero network calls. | Tailored dark-glass desktop system monitor with precise RAM available vs free distinction, battery wattage & health diagnostics, 8-thread CPU load, and module-named thermal sensors. |
+| **Setup-LowRAM-Boost** | `earlyoom` + `zram-tools` (LZ4/ZSTD swap) | **100% Open Source** (MIT / GPL) | **~2 MB RAM.** Compresses RAM to prevent freezes. | **Absolute 0 Telemetry.** Pure kernel & local OOM daemon. | Prevents hard system freezes on 2GB–8GB RAM laptops during heavy builds, Docker, or local AI runs via compressed ZRAM swap + proactive `earlyoom`. |
+| **Setup-Firewall-Sandbox** | `ufw` + `gufw` GUI + `firejail` | **100% Open Source** (GPL-3.0 / GPL-2.0) | **< 2 MB idle RAM.** Kernel netfilter + seccomp/namespaces. | **100% Private (0 Telemetry).** Offline packet & sandbox policies. | Deny-incoming host firewall, optional GUI manager, and kernel namespace sandboxing for browsers and untrusted apps. |
+| **Setup-Secrets** | KeePassXC + hardened `~/.ssh` (0700) | **100% Open Source** (GPL-2.0/3.0) | **~20–30 MB RAM** only while open. | **100% Offline Vault.** Zero cloud sync, auto-clears clipboard. | Encrypted `.kdbx` password & SSH secret vault with SSH Agent integration and zero-telemetry local storage. |
+| **Setup-Capture** | Flameshot + SimpleScreenRecorder (SSR) | **100% Open Source** (GPL-3.0) | **0 MB idle RAM** when manual. Lightweight Qt GUI. | **100% Local.** Zero cloud uploads; offline PNG/MP4/MKV. | Fast screenshot annotation (blur, arrows, text) and low-CPU X11 bug/demo recording without Electron overhead. |
 
 ---
 
@@ -101,9 +105,9 @@ Every tool in this repository is strictly audited against our four non-negotiabl
 
 | System Profile | Target CPU | Target RAM | GPU / Acceleration | Recommended Modules |
 |---|---|---|---|---|
-| **Modern Workstation / Laptop** | Core i3/i5/i7/i9, AMD Ryzen | 4 GB – 16 GB+ | NVIDIA (CUDA), Vulkan, OpenBLAS | `doctor.sh`, `Setup-LLAMA-CPP`, `Setup-Dev-Tools`, `Setup-Doctor`, `Setup-Tmux`, `Setup-Config-Sync`, `Setup-GDrive`, `Setup-Geany`, `Setup-MD-Viewer`, `Setup-Local-GitHub`, `Setup-Virtual-Box`, `Setup-Hinglish`, `Setup-Brightness`, `Setup-Deep-Sleep`, `Setup-Libre-Chat`, `Setup-Detailed-Conkey` |
-| **Lightweight Distro (MX Linux)** | 64-bit Dual/Quad-Core | 4 GB – 8 GB | NVIDIA (MX Driver Installer) / Vulkan | `doctor.sh`, `Setup-LLAMA-CPP`, `Setup-Dev-Tools`, `Setup-Doctor`, `Setup-Tmux`, `Setup-Config-Sync`, `Setup-GDrive`, `Setup-Geany`, `Setup-MD-Viewer`, `Setup-Sync-Time`, `Setup-Local-GitHub`, `Setup-Virtual-Box`, `Setup-Hinglish`, `Setup-Brightness`, `Setup-Deep-Sleep`, `Setup-Libre-Chat`, `Setup-Detailed-Conkey` |
-| **Ultra-Low-Spec (antiX / Legacy)** | Vintage 64-bit Dual-Core (e.g. Core 2 Duo, Pentium Dual-Core) | 2 GB – 4 GB | None (Pure SSE CPU inference) | `doctor.sh`, `Setup-LLAMA-CPP-LEGACY`, `Setup-Dev-Tools` (CLI/Git), `Setup-Doctor`, `Setup-Tmux`, `Setup-Config-Sync`, `Setup-GDrive`, `Setup-Geany`, `Setup-MD-Viewer`, `Setup-Sync-Time`, `Setup-Local-GitHub`, `Setup-Hinglish`, `Setup-Brightness`, `Setup-Deep-Sleep`, `Setup-Detailed-Conkey` |
+| **Modern Workstation / Laptop** | Core i3/i5/i7/i9, AMD Ryzen | 4 GB – 16 GB+ | NVIDIA (CUDA), Vulkan, OpenBLAS | `doctor.sh`, `Setup-LLAMA-CPP`, `Setup-Dev-Tools`, `Setup-Doctor`, `Setup-Tmux`, `Setup-Config-Sync`, `Setup-GDrive`, `Setup-Geany`, `Setup-MD-Viewer`, `Setup-Local-GitHub`, `Setup-Virtual-Box`, `Setup-Hinglish`, `Setup-Brightness`, `Setup-Deep-Sleep`, `Setup-Libre-Chat`, `Setup-Detailed-Conkey`, `Setup-LowRAM-Boost`, `Setup-Firewall-Sandbox`, `Setup-Secrets`, `Setup-Capture` |
+| **Lightweight Distro (MX Linux)** | 64-bit Dual/Quad-Core | 4 GB – 8 GB | NVIDIA (MX Driver Installer) / Vulkan | `doctor.sh`, `Setup-LLAMA-CPP`, `Setup-Dev-Tools`, `Setup-Doctor`, `Setup-Tmux`, `Setup-Config-Sync`, `Setup-GDrive`, `Setup-Geany`, `Setup-MD-Viewer`, `Setup-Sync-Time`, `Setup-Local-GitHub`, `Setup-Virtual-Box`, `Setup-Hinglish`, `Setup-Brightness`, `Setup-Deep-Sleep`, `Setup-Libre-Chat`, `Setup-Detailed-Conkey`, `Setup-LowRAM-Boost`, `Setup-Firewall-Sandbox`, `Setup-Secrets`, `Setup-Capture` |
+| **Ultra-Low-Spec (antiX / Legacy)** | Vintage 64-bit Dual-Core (e.g. Core 2 Duo, Pentium Dual-Core) | 2 GB – 4 GB | None (Pure SSE CPU inference) | `doctor.sh`, `Setup-LLAMA-CPP-LEGACY`, `Setup-Dev-Tools` (CLI/Git), `Setup-Doctor`, `Setup-Tmux`, `Setup-Config-Sync`, `Setup-GDrive`, `Setup-Geany`, `Setup-MD-Viewer`, `Setup-Sync-Time`, `Setup-Local-GitHub`, `Setup-Hinglish`, `Setup-Brightness`, `Setup-Deep-Sleep`, `Setup-Detailed-Conkey`, `Setup-LowRAM-Boost`, `Setup-Firewall-Sandbox`, `Setup-Secrets`, `Setup-Capture` |
 
 ---
 
@@ -213,14 +217,30 @@ Debian-Dev-Suite/
 │   ├── setup-detailed-conky.sh              # Compatibility symlink to Setup-Detailed-Conky.sh
 │   └── conky.conf                           # Active Lua Conky desktop configuration
 │
-└── Setup-Sync-Time/                          # Network & offline clock recovery
+├── Setup-LowRAM-Boost/                      # earlyoom + zram-tools low-RAM freeze protection
+│   ├── README.md                            # ZRAM & earlyoom tuning documentation
+│   └── setup-lowram-boost.sh                # Dual-init ZRAM & earlyoom installer
+│
+├── Setup-Firewall-Sandbox/                  # UFW/GUFW firewall & Firejail app sandbox
+│   ├── README.md                            # Firewall & Firejail sandboxing guide
+│   └── setup-firewall-sandbox.sh            # Firewall & sandbox setup script
+│
+├── Setup-Secrets/                           # Offline KeePassXC & hardened ~/.ssh vault
+│   ├── README.md                            # Offline password & SSH secret vault guide
+│   └── setup-secrets.sh                     # Zero-telemetry KeePassXC + SSH hardening setup
+│
+├── Setup-Capture/                           # Flameshot & SimpleScreenRecorder capture suite
+│   ├── README.md                            # Screenshot & lightweight screen recorder guide
+│   └── setup-capture.sh                     # Flameshot & SSR installer/configurator
+│
+└── Setup-Sync-Time/                         # Network & offline clock recovery
     ├── README.md                            # RTC CMOS Year 2008 failure guide & fix breakdown
     └── sync-time.sh                         # Multi-stage hierarchy synchronizer
 ```
 
 ---
 
-## Repository Modules (1 to 18)
+## Repository Modules (1 to 22)
 
 ### 1. [Setup-GUI-Manager](Setup-GUI-Manager/README.md) (Master Visual Control Center & Orchestrator)
 
@@ -228,6 +248,7 @@ A modern, high-performance native desktop GUI control center for Debian and MX L
 
 - **See What Is Installed**: Real-time asynchronous module detection with color-coded status pills (🟢 Installed, 🟡 Partial, ⚪ Available).
 - **1-Click Install & Clean Uninstall**: Manage any component directly from the visual card grid with confirmation safety prompts.
+- **Per-App Startup Settings (`⚙ Settings`)**: Configure individual services and utilities (Conky, Forgejo, LibreChat, Brightness Restore, Google Drive, Local AI, Hinglish, UFW, `earlyoom`, ZRAM) as Auto-Start on Boot/Login or Manual Start Only.
 - **Live Terminal Console**: Streams command stdout/stderr line-by-line with full ANSI color translation and an interactive stdin input field.
 - **Individual Status Diagnostics**: Runs individual module `--status` commands on demand and streams detailed health audits.
 - **Direct App Launchers**: One-click launchers for Geany, Markdown Viewer, LibreChat, Forgejo, Brightness Controller, and VirtualBox.
@@ -607,15 +628,71 @@ cd Setup-Detailed-Conkey && ./Setup-Detailed-Conky.sh --install   # Install & st
 
 ---
 
+### 19. [Setup-LowRAM-Boost](Setup-LowRAM-Boost/README.md) (`earlyoom` + Compressed ZRAM Swap)
+
+Prevents hard UI freezes and kernel OOM hangs on 2GB–8GB RAM laptops during Docker builds, browser tabs, or local LLM sessions using ~2 MB idle overhead.
+
+```bash
+cd Setup-LowRAM-Boost && sudo ./setup-lowram-boost.sh --install
+./setup-lowram-boost.sh --status
+sudo ./setup-lowram-boost.sh --uninstall
+```
+
+👉 **Documentation:** [Setup-LowRAM-Boost/README.md](Setup-LowRAM-Boost/README.md)
+
+---
+
+### 20. [Setup-Firewall-Sandbox](Setup-Firewall-Sandbox/README.md) (`ufw` / `gufw` + `firejail`)
+
+Hardens your workstation with a deny-incoming UFW firewall (plus optional GUFW desktop GUI) and Firejail Linux namespace/seccomp sandboxing for browsers and untrusted binaries.
+
+```bash
+cd Setup-Firewall-Sandbox && sudo ./setup-firewall-sandbox.sh --install
+./setup-firewall-sandbox.sh --status
+sudo ./setup-firewall-sandbox.sh --uninstall
+```
+
+👉 **Documentation:** [Setup-Firewall-Sandbox/README.md](Setup-Firewall-Sandbox/README.md)
+
+---
+
+### 21. [Setup-Secrets](Setup-Secrets/README.md) (KeePassXC Offline Vault & SSH Hardening)
+
+Provides 100% offline password and API token storage using KeePassXC encrypted `.kdbx` vaults alongside hardened `0700` `~/.ssh` permissions and `SSH Agent` integration.
+
+```bash
+cd Setup-Secrets && sudo ./setup-secrets.sh --install
+./setup-secrets.sh --status
+sudo ./setup-secrets.sh --uninstall
+```
+
+👉 **Documentation:** [Setup-Secrets/README.md](Setup-Secrets/README.md)
+
+---
+
+### 22. [Setup-Capture](Setup-Capture/README.md) (Flameshot & SimpleScreenRecorder)
+
+Lightweight native Qt screenshot annotation (Flameshot) and low-CPU X11 screen recording (SimpleScreenRecorder) with zero cloud uploads or autostart bloat.
+
+```bash
+cd Setup-Capture && sudo ./setup-capture.sh --install
+./setup-capture.sh --status
+sudo ./setup-capture.sh --uninstall
+```
+
+👉 **Documentation:** [Setup-Capture/README.md](Setup-Capture/README.md)
+
+---
+
 ## Quick Start Command Reference
 
 | Module | Quick Install Command | Clean Uninstall Command | Verification / Usage | Key Advantage |
 |---|---|---|---|---|
-| **Setup-GUI-Manager** | `cd Setup-GUI-Manager && sudo ./setup-manager.sh --install` | `cd Setup-GUI-Manager && sudo ./setup-manager.sh --uninstall` | `./manager.sh` or `debian-dev-manager` | Visual control center, live terminal streaming & 1-click installer |
+| **Setup-GUI-Manager** | `cd Setup-GUI-Manager && sudo ./setup-manager.sh --install` | `cd Setup-GUI-Manager && sudo ./setup-manager.sh --uninstall` | `./manager.sh` or `debian-dev-manager` | Visual control center, per-app Auto-Start Settings, live terminal & 1-click installer |
 | **System Doctor** | `chmod +x doctor.sh && ./doctor.sh` | *(Read-only diagnostic scanner; no system alterations)* | `./doctor.sh` | 1-Click diagnostic health check |
 | **Setup-LLAMA-CPP (Standard)** | `cd Setup-LLAMA-CPP && ./setup-LLAMA.CPP.sh --install` | `cd Setup-LLAMA-CPP && ./setup-LLAMA.CPP.sh --uninstall` | `run-llama-cli` or `run-llama-server` | 0 Telemetry Local AI (CUDA/Vulkan/CPU) |
 | **Setup-LLAMA-CPP-LEGACY** | `cd Setup-LLAMA-CPP-LEGACY && ./setup-LLAMA.CPP.sh --install` | `cd Setup-LLAMA-CPP-LEGACY && ./setup-LLAMA.CPP.sh --uninstall` | `~/llama.cpp/build/bin/llama-cli -m <model>` | SSE-safe, runs on sub-4GB RAM |
-| **Setup-Dev-Tools** | `cd Setup-Dev-Tools && ./setup-dev-tools.sh --install` | `cd Setup-Dev-Tools && ./setup-dev-tools.sh --uninstall` | `rg`, `fzf`, `lg`, `uv`, `lz`, `ai` | 5 modular dev tools in one script |
+| **Setup-Dev-Tools** | `cd Setup-Dev-Tools && ./setup-dev-tools.sh --install` | `cd Setup-Dev-Tools && ./setup-dev-tools.sh --uninstall` | `rg`, `fd`, `fzf`, `delta`, `xh`, `lg`, `uv`, `ai` | Modular fast native CLI, Git, HTTP & runtime toolchain |
 | **Setup-Doctor** | `cd Setup-Doctor && ./doctor.sh` | *(Read-only diagnostic engine; no system alterations)* | `./doctor.sh` | Hardware & module diagnostic engine |
 | **Setup-Tmux** | `cd Setup-Tmux && ./setup-tmux.sh --install` | `cd Setup-Tmux && ./setup-tmux.sh --uninstall` | `tm` | Mouse-driven persistent terminal splits |
 | **Setup-Config-Sync** | `cd Setup-Config-Sync && ./backup-dev-configs.sh --install` | `cd Setup-Config-Sync && ./backup-dev-configs.sh --uninstall` | `backup-configs` or `restore-configs` | Offline USB & GDrive dotfile sync |
@@ -629,7 +706,11 @@ cd Setup-Detailed-Conkey && ./Setup-Detailed-Conky.sh --install   # Install & st
 | **Setup-Brightness** | `cd Setup-Brightness && ./setup-brightness.sh --install` | `cd Setup-Brightness && ./setup-brightness.sh --uninstall` | `brightness-controller --gui` or `brightness-control --set 75` | Standalone GUI + CLI, dual HW/SW dimming, blue light warmth |
 | **Setup-Deep-Sleep** | `cd Setup-Deep-Sleep && sudo ./setup-deep-sleep.sh --install` | `cd Setup-Deep-Sleep && sudo ./setup-deep-sleep.sh --uninstall` | `./setup-deep-sleep.sh --status` | Stops overnight battery drain via kernel S3 deep sleep |
 | **Setup-Libre-Chat** | `cd Setup-Libre-Chat && ./setup-librechat.sh --install` | `cd Setup-Libre-Chat && ./setup-librechat.sh --uninstall` | `librechat-localhost --start` or `http://127.0.0.1:3080` | Localhost ChatGPT UI connected to local llama.cpp |
-| **Setup-Detailed-Conkey** | `cd Setup-Detailed-Conkey && ./Setup-Detailed-Conky.sh --install` | `cd Setup-Detailed-Conkey && ./Setup-Detailed-Conky.sh --uninstall` | `./Setup-Detailed-Conky.sh --zoom large` | Obsidian dark-glass desktop monitor, full-height zoom, RAM available vs free, battery wattage/health |
+| **Setup-Detailed-Conkey** | `cd Setup-Detailed-Conkey && ./Setup-Detailed-Conky.sh --install` | `cd Setup-Detailed-Conkey && ./Setup-Detailed-Conky.sh --uninstall` | `./Setup-Detailed-Conky.sh --zoom large` | Obsidian dark-glass desktop monitor with reliable autostart, zoom & battery wattage |
+| **Setup-LowRAM-Boost** | `cd Setup-LowRAM-Boost && sudo ./setup-lowram-boost.sh --install` | `cd Setup-LowRAM-Boost && sudo ./setup-lowram-boost.sh --uninstall` | `./setup-lowram-boost.sh --status` | Compressed ZRAM swap + proactive `earlyoom` freeze protection |
+| **Setup-Firewall-Sandbox** | `cd Setup-Firewall-Sandbox && sudo ./setup-firewall-sandbox.sh --install` | `cd Setup-Firewall-Sandbox && sudo ./setup-firewall-sandbox.sh --uninstall` | `./setup-firewall-sandbox.sh --status` | Deny-incoming UFW firewall + optional GUFW + Firejail app sandbox |
+| **Setup-Secrets** | `cd Setup-Secrets && sudo ./setup-secrets.sh --install` | `cd Setup-Secrets && sudo ./setup-secrets.sh --uninstall` | `./setup-secrets.sh --status` | KeePassXC offline `.kdbx` vault & hardened `0700` `~/.ssh` |
+| **Setup-Capture** | `cd Setup-Capture && sudo ./setup-capture.sh --install` | `cd Setup-Capture && sudo ./setup-capture.sh --uninstall` | `./setup-capture.sh --status` | Flameshot annotated screenshots + SimpleScreenRecorder X11 capture |
 
 ---
 
@@ -695,6 +776,15 @@ All third-party tools, compilers, runtimes, daemons, and fonts remain the intell
 | **xrandr** | Keith Packard & X.Org Foundation | [x.org](https://www.x.org) | MIT / X11 License | X11 RandR interface used for software gamma and multi-monitor dimming by `Setup-Brightness`. |
 | **systemd-timesyncd** | systemd Development Team | [systemd.io](https://systemd.io) | LGPL-2.1-or-later | Lightweight network time synchronization daemon configured by `Setup-Sync-Time`. |
 | **Conky** | Brenden Matthews, Philip Kovacs & Contributors | [github.com/brndnmtthws/conky](https://github.com/brndnmtthws/conky) | GPL-3.0 License | Ultra-configurable, lightweight system monitor for X11 and Wayland used by `Setup-Detailed-Conkey`. |
+| **fd** | David Peter (`sharkdp`) | [github.com/sharkdp/fd](https://github.com/sharkdp/fd) | Apache 2.0 / MIT | Simple, fast, `.gitignore`-aware alternative to `find` written in Rust. Installed by `Setup-Dev-Tools`. |
+| **git-delta** | Dan Davison (`dandavison`) | [github.com/dandavison/delta](https://github.com/dandavison/delta) | MIT License | Syntax-highlighting pager for `git` and `diff` output written in Rust. Installed by `Setup-Dev-Tools`. |
+| **xh** | `ducaale` & Contributors | [github.com/ducaale/xh](https://github.com/ducaale/xh) | MIT License | Friendly, zero-telemetry terminal HTTP client (`httpie`-style) written in Rust. Installed by `Setup-Dev-Tools`. |
+| **earlyoom** | Jakob Unterwurzacher (`rfjakob`) | [github.com/rfjakob/earlyoom](https://github.com/rfjakob/earlyoom) | MIT License | Lightweight userspace OOM prevention daemon managed by `Setup-LowRAM-Boost`. |
+| **UFW / GUFW** | Jamie Strandboge, Marcos Costales (`costales`) | [github.com/costales/gufw](https://github.com/costales/gufw) | GPL-3.0 License | Uncomplicated Firewall CLI and desktop GUI frontend managed by `Setup-Firewall-Sandbox`. |
+| **Firejail** | `netblue30` & Contributors | [github.com/netblue30/firejail](https://github.com/netblue30/firejail) | GPL-2.0 License | Lightweight SUID Linux namespaces & seccomp-bpf sandbox program managed by `Setup-Firewall-Sandbox`. |
+| **KeePassXC** | KeePassXC Team (`keepassxreboot`) | [github.com/keepassxreboot/keepassxc](https://github.com/keepassxreboot/keepassxc) | GPL-2.0 / GPL-3.0 | Cross-platform offline encrypted `.kdbx` password manager managed by `Setup-Secrets`. |
+| **Flameshot** | Alejandro Sirgo (`flameshot-org`) | [github.com/flameshot-org/flameshot](https://github.com/flameshot-org/flameshot) | GPL-3.0 License | Lightweight Qt screenshot annotation tool managed by `Setup-Capture`. |
+| **SimpleScreenRecorder** | Maarten Baert (`MaartenBaert`) | [github.com/MaartenBaert/ssr](https://github.com/MaartenBaert/ssr) | GPL-3.0 License | High-performance Qt X11 screen recorder managed by `Setup-Capture`. |
 
 ---
 

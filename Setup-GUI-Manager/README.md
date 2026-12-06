@@ -11,7 +11,7 @@ Part of the **[Debian Dev Suite](https://github.com/)**.
 ## Key Features
 
 ### 1. Visual Installation & Health Audit
-- **Real-Time Module Discovery**: Scans all 17 Debian-Dev-Suite modules asynchronously and categorizes each into:
+- **Real-Time Module Discovery**: Scans all 21 Debian-Dev-Suite modules asynchronously and categorizes each into:
   - 🟢 **INSTALLED**: Active, configured, and verified.
   - 🟡 **PARTIAL**: Installed but requires configuration (e.g. dotfiles, stopped service).
   - ⚪ **AVAILABLE**: Not yet installed, ready for 1-click installation.
@@ -39,6 +39,11 @@ Part of the **[Debian Dev Suite](https://github.com/)**.
   - 🇮🇳 **Easy Hindi Typing Web App** (`http://127.0.0.1:8765`)
   - 📦 **VirtualBox VM Manager**
   - ☁️ **Google Drive Folder** (`~/GoogleDrive`)
+
+### 5. Per-App Startup Mode Settings (Auto-Start vs Manual Start)
+- **Settings Dialog (`⚙ Settings`)**: Configure individual background services and desktop utilities independently between **Auto-Start on Boot/Login** and **Manual Start Only (On-Demand)**.
+- **Bulk Presets**: Includes quick actions to reset to balanced defaults (**Minimal/Default**) or set all background services to **All Manual** for ultra-low boot RAM.
+- **Supported Services & Utilities**: Conky System Monitor, Forgejo (`127.0.0.1:3000`), LibreChat (`127.0.0.1:3080`), Brightness Auto-Restore, Google Drive Mount, local `llama-server` AI, Hinglish IBus Daemon, UFW Firewall, `earlyoom` Low-RAM Guard, and ZRAM Compressed Swap.
 
 ---
 

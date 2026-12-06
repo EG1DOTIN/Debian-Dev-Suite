@@ -585,6 +585,55 @@ Enjoy your lightweight, secure, and privacy-respecting display controller!
 EOF
 }
 
+manage_autostart() {
+    local action="${1:-status}"
+    local dst="$AUTOSTART_DIR/brightness-restore.desktop"
+    case "$action" in
+        enable|on|auto|--enable|--on|yes)
+            mkdir -p "$AUTOSTART_DIR" 2>/dev/null || true
+            if [ -f "$AUTOSTART_SRC" ]; then
+                cp -f "$AUTOSTART_SRC" "$dst"
+                if ! check_sudo; then
+                    python3 - "$dst" "$USER_CLI_BIN" << 'PYEOF' || true
+import sys
+path, cli_bin = sys.argv[1:3]
+text = open(path, encoding="utf-8").read().replace("Exec=brightness-control", f"Exec={cli_bin}")
+open(path, "w", encoding="utf-8").write(text)
+PYEOF
+                fi
+                sed -i 's/^Hidden=.*/Hidden=false/' "$dst" 2>/dev/null || true
+                [ "$(id -u)" -eq 0 ] && chown "$TARGET_USER:$TARGET_GROUP" "$dst" 2>/dev/null || true
+            fi
+            print_pass "Brightness autostart restore ENABLED ($dst)."
+            ;;
+        disable|off|on-demand|manual|--disable|--off|no)
+            mkdir -p "$AUTOSTART_DIR" 2>/dev/null || true
+            if [ -f "$dst" ]; then
+                if grep -q '^Hidden=' "$dst"; then
+                    sed -i 's/^Hidden=.*/Hidden=true/' "$dst"
+                else
+                    echo "Hidden=true" >> "$dst"
+                fi
+            elif [ -f "$AUTOSTART_SRC" ]; then
+                cp -f "$AUTOSTART_SRC" "$dst"
+                echo "Hidden=true" >> "$dst"
+            fi
+            print_info "Brightness restore set to MANUAL only ($dst Hidden=true)."
+            ;;
+        status|--status)
+            if [ -f "$dst" ] && ! grep -q '^Hidden=true' "$dst" 2>/dev/null; then
+                echo "ENABLED"
+            else
+                echo "MANUAL"
+            fi
+            ;;
+        *)
+            echo -e "${RED}Unknown autostart option: $action${RESET}" >&2
+            exit 1
+            ;;
+    esac
+}
+
 uninstall_suite() {
     print_header "Uninstalling Brightness Controller"
 
@@ -633,6 +682,7 @@ if [ $# -eq 0 ]; then
 fi
 
 ACTION=""
+AUTOSTART_ARG="status"
 while [ $# -gt 0 ]; do
     case "$1" in
         --yes|-y)
@@ -647,6 +697,14 @@ while [ $# -gt 0 ]; do
             ACTION="uninstall"; shift ;;
         --status|-s)
             ACTION="status"; shift ;;
+        --autostart|autostart)
+            ACTION="autostart"
+            if [ $# -gt 1 ] && [[ "${2:0:1}" != "-" ]]; then
+                AUTOSTART_ARG="$2"; shift 2
+            else
+                shift
+            fi
+            ;;
         --test|-t)
             ACTION="test"; shift ;;
         *)
@@ -663,6 +721,7 @@ case "$ACTION" in
     fix-permissions) fix_hardware_permissions ;;
     uninstall) uninstall_suite ;;
     status) show_status ;;
+    autostart) manage_autostart "$AUTOSTART_ARG" ;;
     test) run_tests ;;
     --gui|-g)
         if [ -x "${REPO_ROOT}/.venv/bin/python3" ]; then

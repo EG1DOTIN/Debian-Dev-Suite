@@ -46,7 +46,7 @@ try:
         QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
         QGridLayout, QLabel, QPushButton, QLineEdit, QSplitter,
         QTextEdit, QFrame, QScrollArea, QTabWidget, QDialog,
-        QMessageBox, QCheckBox, QProgressBar, QSizePolicy,
+        QMessageBox, QCheckBox, QComboBox, QProgressBar, QSizePolicy,
         QProxyStyle, QStyle, QTableWidget, QTableWidgetItem,
         QHeaderView, QAbstractItemView
     )
@@ -263,19 +263,26 @@ class ModuleDetector:
 
     @staticmethod
     def check_dev_tools() -> Tuple[str, str]:
-        tools = ["rg", "fzf", "eza", "zoxide", "lazygit", "uv", "fnm", "docker", "lazydocker", "ai"]
+        tools = ["rg", "fzf", "eza", "zoxide", "lazygit", "uv", "fnm", "docker", "lazydocker", "ai", "xh", "delta"]
         count = 0
         for t in tools:
-            if shutil.which(t) or (USER_HOME / ".local" / "bin" / t).is_file():
+            if (
+                shutil.which(t)
+                or (USER_HOME / ".local" / "bin" / t).is_file()
+                or (t == "fnm" and (USER_HOME / ".local" / "share" / "fnm" / "fnm").is_file())
+            ):
                 count += 1
         # Check bat / batcat (Debian packages bat as batcat)
         if shutil.which("bat") or shutil.which("batcat") or (USER_HOME / ".local" / "bin" / "bat").is_file():
             count += 1
+        # Check fd / fdfind (Debian packages fd as fdfind)
+        if shutil.which("fd") or shutil.which("fdfind") or (USER_HOME / ".local" / "bin" / "fd").is_file():
+            count += 1
 
-        if count >= 8:
-            return STATUS_INSTALLED, f"{count}/11 active tools (CLI, Git, Runtimes, Copilot)"
+        if count >= 10:
+            return STATUS_INSTALLED, f"{count}/14 active tools (CLI, Git/Delta, HTTP, Runtimes, Copilot)"
         elif count > 0:
-            return STATUS_PARTIAL, f"{count}/11 tools installed (partial setup)"
+            return STATUS_PARTIAL, f"{count}/14 tools installed (partial setup)"
         return STATUS_NOT_INSTALLED, "Not installed"
 
     @staticmethod
@@ -549,12 +556,65 @@ class ModuleDetector:
             pass
         autostart = USER_HOME / ".config" / "autostart" / "conky.desktop"
         conf = USER_HOME / ".config" / "conky" / "conky.conf"
-        if autostart.is_file() and conf.is_file():
-            return STATUS_INSTALLED, "Configured with Autostart (~/.config/conky/conky.conf)"
-        script = REPO_ROOT / "Setup-Detailed-Conkey" / "Setup-Detailed-Conky.sh"
-        if script.is_file():
-            return STATUS_NOT_INSTALLED, "Ready to Install (Setup-Detailed-Conkey/Setup-Detailed-Conky.sh)"
-        return STATUS_NOT_INSTALLED, "Available"
+        if conf.is_file():
+            mode = "Autostart ON" if (autostart.is_file() and "Hidden=true" not in autostart.read_text(encoding="utf-8", errors="ignore")) else "Manual mode"
+            return STATUS_STOPPED, f"Configured ({mode}, stopped — click Start to launch)"
+        return STATUS_NOT_INSTALLED, "Not installed"
+
+    @staticmethod
+    def check_lowram_boost() -> Tuple[str, str]:
+        has_earlyoom = bool(shutil.which("earlyoom"))
+        has_zram = Path("/dev/zram0").exists() or bool(shutil.which("zramswap"))
+        earlyoom_running = False
+        try:
+            res = subprocess.run(["pgrep", "-x", "earlyoom"], capture_output=True)
+            earlyoom_running = (res.returncode == 0)
+        except Exception:
+            pass
+        if has_earlyoom and (has_zram or earlyoom_running):
+            return STATUS_INSTALLED, "Active (earlyoom + zram protection)"
+        if has_earlyoom or Path("/etc/default/zramswap").is_file():
+            return STATUS_PARTIAL, "Partially configured (earlyoom or zram installed)"
+        return STATUS_NOT_INSTALLED, "Not installed"
+
+    @staticmethod
+    def check_firewall_sandbox() -> Tuple[str, str]:
+        has_ufw = bool(shutil.which("ufw"))
+        has_firejail = bool(shutil.which("firejail"))
+        ufw_enabled = False
+        try:
+            conf = Path("/etc/ufw/ufw.conf")
+            if conf.is_file() and "ENABLED=yes" in conf.read_text(encoding="utf-8", errors="ignore"):
+                ufw_enabled = True
+        except Exception:
+            pass
+        if has_ufw and ufw_enabled and has_firejail:
+            return STATUS_INSTALLED, "Active (UFW firewall enabled + Firejail sandbox)"
+        if has_ufw or has_firejail:
+            return STATUS_PARTIAL, "Partially installed (check status or enable UFW)"
+        return STATUS_NOT_INSTALLED, "Not installed"
+
+    @staticmethod
+    def check_secrets() -> Tuple[str, str]:
+        has_kpxc = bool(shutil.which("keepassxc"))
+        has_vault_dir = (USER_HOME / "Documents" / "Vaults").is_dir()
+        if has_kpxc:
+            ssh_keys = len(list((USER_HOME / ".ssh").glob("*.pub"))) if (USER_HOME / ".ssh").is_dir() else 0
+            return STATUS_INSTALLED, f"KeePassXC installed ({ssh_keys} SSH public key(s))"
+        if has_vault_dir:
+            return STATUS_PARTIAL, "Vault directory ready, KeePassXC package not installed"
+        return STATUS_NOT_INSTALLED, "Not installed"
+
+    @staticmethod
+    def check_capture() -> Tuple[str, str]:
+        has_flameshot = bool(shutil.which("flameshot"))
+        has_ssr = bool(shutil.which("simplescreenrecorder"))
+        if has_flameshot and has_ssr:
+            return STATUS_INSTALLED, "Active (Flameshot + SimpleScreenRecorder)"
+        if has_flameshot or has_ssr:
+            which = "Flameshot" if has_flameshot else "SimpleScreenRecorder"
+            return STATUS_PARTIAL, f"{which} installed"
+        return STATUS_NOT_INSTALLED, "Not installed"
 
     @staticmethod
     def check_doctor() -> Tuple[str, str]:
@@ -613,8 +673,8 @@ MODULES_CONFIG: List[Dict[str, Any]] = [
         "category": "Core Developer",
         "icon": "⚡",
         "tagline": "Modern CLI Tools, Runtimes & Docker Suite",
-        "description": "Installs curated high-performance development utilities: ripgrep (rg), fzf, bat/batcat, eza (modern ls), zoxide (cd memory), lazygit, uv (fast Python runtime), fnm (Fast Node Manager), Docker engine, and AI Copilot CLI.",
-        "tags": ["tools", "cli", "git", "lazygit", "docker", "uv", "fnm", "ripgrep", "fzf", "bat", "eza", "zoxide"],
+        "description": "Installs curated high-performance development utilities: ripgrep (rg), fzf, bat, fd, eza, zoxide, xh (CLI HTTP client), delta (git diff pager), lazygit, uv, fnm, Docker engine, and AI Copilot CLI.",
+        "tags": ["tools", "cli", "git", "lazygit", "delta", "fd", "xh", "docker", "uv", "fnm", "ripgrep", "fzf", "bat", "eza", "zoxide"],
         "script_rel": "Setup-Dev-Tools/setup-dev-tools.sh",
         "doc_file": "Setup-Dev-Tools/README.md",
         "install_path": "/usr/local/bin & ~/.local/bin",
@@ -1265,6 +1325,8 @@ MODULES_CONFIG: List[Dict[str, Any]] = [
         "status_cmd": ["./Setup-Detailed-Conkey/Setup-Detailed-Conky.sh", "--status"],
         "install_cmd": ["./Setup-Detailed-Conkey/Setup-Detailed-Conky.sh", "--install"],
         "uninstall_cmd": ["./Setup-Detailed-Conkey/Setup-Detailed-Conky.sh", "--uninstall"],
+        "start_cmd": ["./Setup-Detailed-Conkey/Setup-Detailed-Conky.sh", "--start"],
+        "stop_cmd": ["./Setup-Detailed-Conkey/Setup-Detailed-Conky.sh", "--stop"],
         "requires_root": False,
         "launch_type": "gui",
         "launch_cmd": f"'{REPO_ROOT}/Setup-Detailed-Conkey/Setup-Detailed-Conky.sh' --restart",
@@ -1287,6 +1349,147 @@ MODULES_CONFIG: List[Dict[str, Any]] = [
             }
         ],
         "check_func": ModuleDetector.check_detailed_conky
+    },
+    {
+        "id": "lowram-boost",
+        "title": "Setup-LowRAM-Boost",
+        "category": "System & Hardware",
+        "icon": "🛡️",
+        "tagline": "earlyoom + Compressed zram Memory Protection",
+        "description": "Prevents desktop lockups on 2GB–8GB RAM systems during local LLM loading or heavy builds by enabling LZ4 compressed zram swap and earlyoom freeze prevention.",
+        "tags": ["ram", "zram", "earlyoom", "oom", "swap", "low-ram", "performance", "freeze"],
+        "script_rel": "Setup-LowRAM-Boost/setup-lowram-boost.sh",
+        "doc_file": "Setup-LowRAM-Boost/README.md",
+        "install_path": "/etc/default/earlyoom & /etc/default/zramswap",
+        "status_cmd": ["./Setup-LowRAM-Boost/setup-lowram-boost.sh", "--status"],
+        "install_cmd": ["./Setup-LowRAM-Boost/setup-lowram-boost.sh", "--install"],
+        "uninstall_cmd": ["./Setup-LowRAM-Boost/setup-lowram-boost.sh", "--uninstall"],
+        "requires_root": True,
+        "launch_type": "console",
+        "launch_cmd": "./Setup-LowRAM-Boost/setup-lowram-boost.sh --status",
+        "install_guide": "Installs earlyoom and zram-tools via APT, configuring 50% compressed LZ4 RAM swap and early freeze thresholds.",
+        "uninstall_guide": "Disables earlyoom & zramswap services and optionally removes APT packages.",
+        "upstream_components": [
+            {
+                "name": "earlyoom",
+                "author": "Jakob Unterwurzacher (rfjakob)",
+                "license": "MIT License",
+                "role": "Lightweight (~1-2 MB) daemon preventing system OOM freezes",
+                "upstream_url": "https://github.com/rfjakob/earlyoom"
+            },
+            {
+                "name": "zram-tools (Linux zram)",
+                "author": "Linux Kernel & Debian Maintainers",
+                "license": "GPL-2.0",
+                "role": "In-memory compressed swap block device",
+                "upstream_url": "https://www.kernel.org"
+            }
+        ],
+        "check_func": ModuleDetector.check_lowram_boost
+    },
+    {
+        "id": "firewall-sandbox",
+        "title": "Setup-Firewall-Sandbox",
+        "category": "System & Hardware",
+        "icon": "🔥",
+        "tagline": "UFW/GUFW Host Firewall & Firejail App Sandbox",
+        "description": "Hardens workstation network security with a default-deny incoming UFW firewall (preserving 127.0.0.1 loopback services) plus Firejail kernel namespace sandboxing.",
+        "tags": ["firewall", "ufw", "gufw", "firejail", "sandbox", "security", "network"],
+        "script_rel": "Setup-Firewall-Sandbox/setup-firewall-sandbox.sh",
+        "doc_file": "Setup-Firewall-Sandbox/README.md",
+        "install_path": "/etc/ufw/ & /usr/bin/firejail",
+        "status_cmd": ["./Setup-Firewall-Sandbox/setup-firewall-sandbox.sh", "--status"],
+        "install_cmd": ["./Setup-Firewall-Sandbox/setup-firewall-sandbox.sh", "--install"],
+        "uninstall_cmd": ["./Setup-Firewall-Sandbox/setup-firewall-sandbox.sh", "--uninstall"],
+        "requires_root": True,
+        "launch_type": "gui",
+        "launch_cmd": "gufw",
+        "install_guide": "Installs ufw, gufw, and firejail via APT and enables default-deny incoming firewall rules.",
+        "uninstall_guide": "Disables UFW firewall rules and optionally removes installed packages.",
+        "upstream_components": [
+            {
+                "name": "UFW / GUFW",
+                "author": "Canonical / Marcos Costales",
+                "license": "GPL-3.0",
+                "role": "Host firewall & lightweight graphical rule manager",
+                "upstream_url": "https://github.com/costales/gufw"
+            },
+            {
+                "name": "Firejail",
+                "author": "netblue30 & Firejail contributors",
+                "license": "GPL-2.0",
+                "role": "Linux namespace & seccomp-bpf application sandbox",
+                "upstream_url": "https://github.com/netblue30/firejail"
+            }
+        ],
+        "check_func": ModuleDetector.check_firewall_sandbox
+    },
+    {
+        "id": "secrets",
+        "title": "Setup-Secrets",
+        "category": "Core Developer",
+        "icon": "🔑",
+        "tagline": "KeePassXC Offline Vault & SSH Key Agent",
+        "description": "Installs KeePassXC encrypted offline credential vault, hardens ~/.ssh permissions (0700), and helps configure SSH-agent key management for local Forgejo & Git workflows.",
+        "tags": ["secrets", "keepassxc", "password", "vault", "ssh", "keys", "security", "privacy"],
+        "script_rel": "Setup-Secrets/setup-secrets.sh",
+        "doc_file": "Setup-Secrets/README.md",
+        "install_path": "~/Documents/Vaults & ~/.ssh/",
+        "status_cmd": ["./Setup-Secrets/setup-secrets.sh", "--status"],
+        "install_cmd": ["./Setup-Secrets/setup-secrets.sh", "--install"],
+        "uninstall_cmd": ["./Setup-Secrets/setup-secrets.sh", "--uninstall"],
+        "requires_root": False,
+        "launch_type": "gui",
+        "launch_cmd": "keepassxc",
+        "install_guide": "Installs KeePassXC via APT and configures hardened vault/SSH directories with optional autostart.",
+        "uninstall_guide": "Removes login autostart entry while preserving all .kdbx vaults and SSH keys.",
+        "upstream_components": [
+            {
+                "name": "KeePassXC",
+                "author": "KeePassXC Team",
+                "license": "GPL-2.0 / GPL-3.0",
+                "role": "Cross-platform Qt offline password vault & SSH agent",
+                "upstream_url": "https://github.com/keepassxreboot/keepassxc"
+            }
+        ],
+        "check_func": ModuleDetector.check_secrets
+    },
+    {
+        "id": "capture",
+        "title": "Setup-Capture",
+        "category": "Cloud & Productivity",
+        "icon": "📸",
+        "tagline": "Flameshot Screenshots & SimpleScreenRecorder",
+        "description": "Installs native Qt screenshot annotation (Flameshot) and low-RAM X11 screen recording (SimpleScreenRecorder) for bug reports, PRs, and local documentation.",
+        "tags": ["capture", "screenshot", "flameshot", "recorder", "simplescreenrecorder", "video"],
+        "script_rel": "Setup-Capture/setup-capture.sh",
+        "doc_file": "Setup-Capture/README.md",
+        "install_path": "/usr/bin/flameshot & /usr/bin/simplescreenrecorder",
+        "status_cmd": ["./Setup-Capture/setup-capture.sh", "--status"],
+        "install_cmd": ["./Setup-Capture/setup-capture.sh", "--install"],
+        "uninstall_cmd": ["./Setup-Capture/setup-capture.sh", "--uninstall"],
+        "requires_root": False,
+        "launch_type": "gui",
+        "launch_cmd": "flameshot gui",
+        "install_guide": "Installs Flameshot and SimpleScreenRecorder via APT and configures optional Flameshot tray autostart.",
+        "uninstall_guide": "Removes autostart hook and optionally uninstalls APT packages.",
+        "upstream_components": [
+            {
+                "name": "Flameshot",
+                "author": "Flameshot contributors",
+                "license": "GPL-3.0",
+                "role": "Qt screenshot tool with arrows, blur & text annotation",
+                "upstream_url": "https://github.com/flameshot-org/flameshot"
+            },
+            {
+                "name": "SimpleScreenRecorder",
+                "author": "Maarten Baert",
+                "license": "GPL-3.0",
+                "role": "Low-overhead Qt/C++ X11 screen & audio recorder",
+                "upstream_url": "https://github.com/MaartenBaert/ssr"
+            }
+        ],
+        "check_func": ModuleDetector.check_capture
     }
 ]
 
@@ -2369,6 +2572,331 @@ class SysInfoWorker(QThread):
         self.info_ready.emit(info)
 
 
+class AutostartManager:
+    """Queries and updates per-application Auto-Start vs Manual-Start settings."""
+
+    AUTOSTART_ITEMS: List[Dict[str, Any]] = [
+        {
+            "id": "detailed-conky",
+            "title": "Conky System Monitor",
+            "group": "Desktop & Hardware",
+            "desc": "Desktop stats overlay (starts with 3s login settle delay)",
+            "script": "Setup-Detailed-Conkey/Setup-Detailed-Conky.sh",
+            "flag": "--autostart",
+            "requires_root": False,
+            "desktop_default": True,
+        },
+        {
+            "id": "brightness",
+            "title": "Brightness & Warmth Restore",
+            "group": "Desktop & Hardware",
+            "desc": "Restores saved screen brightness and night-light profile on login",
+            "script": "Setup-Brightness/setup-brightness.sh",
+            "flag": "--autostart",
+            "requires_root": False,
+            "desktop_default": True,
+        },
+        {
+            "id": "hinglish",
+            "title": "Hinglish IBus Daemon",
+            "group": "Desktop & Hardware",
+            "desc": "Starts offline phonetic Hindi typing daemon on login",
+            "script": "Setup-Hinglish/hinglish-to-hindi-typing.sh",
+            "flag": "--autostart",
+            "requires_root": False,
+            "desktop_default": False,
+        },
+        {
+            "id": "capture",
+            "title": "Flameshot Screenshot Tray",
+            "group": "Desktop & Hardware",
+            "desc": "Keeps Flameshot icon ready in system tray for PrintScreen shortcuts",
+            "script": "Setup-Capture/setup-capture.sh",
+            "flag": "--autostart",
+            "requires_root": False,
+            "desktop_default": True,
+        },
+        {
+            "id": "secrets",
+            "title": "KeePassXC Password Vault",
+            "group": "Desktop & Hardware",
+            "desc": "Opens KeePassXC vault and SSH agent integration automatically on login",
+            "script": "Setup-Secrets/setup-secrets.sh",
+            "flag": "--autostart",
+            "requires_root": False,
+            "desktop_default": False,
+        },
+        {
+            "id": "gdrive",
+            "title": "Google Drive Auto-Mount",
+            "group": "Local Services & Sync",
+            "desc": "Mounts ~/GoogleDrive via Rclone automatically on desktop login",
+            "script": "Setup-GDrive/setup-GoogleDrive.sh",
+            "flag": "--autostart",
+            "requires_root": False,
+            "desktop_default": False,
+        },
+        {
+            "id": "librechat",
+            "title": "LibreChat AI Stack (Docker)",
+            "group": "Local Services & Sync",
+            "desc": "Starts LibreChat + MongoDB + MeiliSearch containers automatically on boot",
+            "script": "Setup-Libre-Chat/setup-librechat.sh",
+            "flag": "--autostart",
+            "requires_root": False,
+            "desktop_default": False,
+        },
+        {
+            "id": "local-github",
+            "title": "Forgejo Localhost Git",
+            "group": "Local Services & Sync",
+            "desc": "Starts private 127.0.0.1:3000 Git service automatically via systemd --user",
+            "script": "Setup-Local-GitHub/forgejo-localhost.sh",
+            "flag": "autostart",
+            "requires_root": False,
+            "desktop_default": False,
+        },
+        {
+            "id": "lowram-boost",
+            "title": "Low-RAM Boost (earlyoom + zram)",
+            "group": "System Daemons (Root)",
+            "desc": "Boot protection against RAM lockups and OOM freezes",
+            "script": "Setup-LowRAM-Boost/setup-lowram-boost.sh",
+            "flag": "--autostart",
+            "requires_root": True,
+            "desktop_default": True,
+        },
+        {
+            "id": "firewall-sandbox",
+            "title": "UFW Host Firewall",
+            "group": "System Daemons (Root)",
+            "desc": "Enables default-deny incoming firewall rules on boot",
+            "script": "Setup-Firewall-Sandbox/setup-firewall-sandbox.sh",
+            "flag": "--autostart",
+            "requires_root": True,
+            "desktop_default": True,
+        },
+    ]
+
+    @classmethod
+    def get_mode(cls, item: Dict[str, Any]) -> str:
+        """Returns 'ENABLED', 'MANUAL', or 'UNKNOWN' for the configured startup mode."""
+        script_path = REPO_ROOT / item["script"]
+        if not script_path.is_file():
+            return "UNKNOWN"
+        try:
+            res = subprocess.run(
+                ["bash", str(script_path), item["flag"], "status"],
+                cwd=str(REPO_ROOT),
+                capture_output=True,
+                text=True,
+                timeout=4,
+            )
+            raw_out = res.stdout + "\n" + res.stderr
+            # Strip ANSI escape codes and check explicit "Status :" line first if present
+            import re
+            clean_out = re.sub(r"\x1b\[[0-9;]*m", "", raw_out).upper()
+            status_line = ""
+            for line in clean_out.splitlines():
+                stripped = line.strip()
+                if stripped.startswith("STATUS"):
+                    status_line = stripped
+                    break
+            target = status_line or clean_out
+            if "ON-DEMAND" in target or "MANUAL" in target or "DISABLED" in target or "NOT CONFIGURED" in target or "BROKEN" in target:
+                return "MANUAL"
+            if "AUTO-START" in target or "ENABLED" in target:
+                return "ENABLED"
+        except Exception:
+            pass
+        return "MANUAL"
+
+
+class SettingsDialog(QDialog):
+    """Per-app Default Autostart vs Manual Start preferences dialog (PySide6)."""
+
+    def __init__(self, module_cards: Dict[str, "ModuleCardWidget"], parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Suite Startup Settings — Auto-Start vs Manual")
+        self.resize(760, 620)
+        self.setModal(True)
+        self.module_cards = module_cards
+        self._controls: Dict[str, Tuple[Dict[str, Any], QComboBox, str]] = {}
+        self.pending_commands: List[Tuple[Dict[str, Any], List[str], str]] = []
+        self._build_ui()
+
+    def _build_ui(self):
+        self.setStyleSheet(f"""
+            QDialog {{
+                background-color: {COLOR_BG};
+                color: {COLOR_TEXT};
+            }}
+            QLabel {{
+                background: transparent;
+            }}
+        """)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(18, 16, 18, 16)
+        root.setSpacing(12)
+
+        title = QLabel("⚙ Individual App Startup Behavior (Auto-Start vs Manual)")
+        title.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {COLOR_CYAN};")
+        root.addWidget(title)
+
+        subtitle = QLabel(
+            "Choose which applications start automatically on system boot/login versus starting only on-demand.\n"
+            "Note: Changing Conky to 'Auto-Start' also repairs any stale login autostart entries with a 3s desktop delay."
+        )
+        subtitle.setWordWrap(True)
+        subtitle.setStyleSheet(f"font-size: 12px; color: {COLOR_MUTED};")
+        root.addWidget(subtitle)
+
+        # Preset bar
+        preset_row = QHBoxLayout()
+        btn_preset_desk = QPushButton("✨ Recommended Desktop Defaults")
+        btn_preset_desk.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_preset_desk.setStyleSheet(
+            f"background-color: {COLOR_CARD}; border: 1px solid {COLOR_BORDER}; color: {COLOR_TEXT}; padding: 5px 12px; border-radius: 6px; font-size: 12px;"
+        )
+        btn_preset_desk.clicked.connect(self._apply_desktop_defaults)
+        preset_row.addWidget(btn_preset_desk)
+
+        btn_preset_min = QPushButton("🪶 Minimal RAM (All Heavy Services Manual)")
+        btn_preset_min.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_preset_min.setStyleSheet(
+            f"background-color: {COLOR_CARD}; border: 1px solid {COLOR_BORDER}; color: {COLOR_TEXT}; padding: 5px 12px; border-radius: 6px; font-size: 12px;"
+        )
+        btn_preset_min.clicked.connect(self._apply_minimal_ram)
+        preset_row.addWidget(btn_preset_min)
+        preset_row.addStretch()
+        root.addLayout(preset_row)
+
+        # Scrollable items area
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        container = QWidget()
+        container.setStyleSheet("background: transparent;")
+        list_layout = QVBoxLayout(container)
+        list_layout.setContentsMargins(2, 2, 6, 2)
+        list_layout.setSpacing(8)
+
+        last_group = None
+        for item in AutostartManager.AUTOSTART_ITEMS:
+            if item["group"] != last_group:
+                last_group = item["group"]
+                grp_lbl = QLabel(last_group)
+                grp_lbl.setStyleSheet(f"font-size: 12.5px; font-weight: bold; color: {COLOR_CYAN}; margin-top: 6px;")
+                list_layout.addWidget(grp_lbl)
+
+            row_frame = QFrame()
+            row_frame.setStyleSheet(
+                f"QFrame {{ background-color: {COLOR_CARD}; border: 1px solid {COLOR_BORDER}; border-radius: 8px; }}"
+            )
+            row_layout = QHBoxLayout(row_frame)
+            row_layout.setContentsMargins(12, 8, 12, 8)
+            row_layout.setSpacing(12)
+
+            text_col = QVBoxLayout()
+            text_col.setSpacing(2)
+
+            card = self.module_cards.get(item["id"])
+            installed_hint = ""
+            if card and card.status == STATUS_NOT_INSTALLED:
+                installed_hint = "  <span style='color:#94a3b8; font-size:11px;'>(Not Installed)</span>"
+
+            name_lbl = QLabel(f"<b>{html.escape(item['title'])}</b>{installed_hint}")
+            name_lbl.setTextFormat(Qt.TextFormat.RichText)
+            name_lbl.setStyleSheet(f"font-size: 13px; color: {COLOR_TEXT}; border: none;")
+            text_col.addWidget(name_lbl)
+
+            desc_lbl = QLabel(item["desc"])
+            desc_lbl.setWordWrap(True)
+            desc_lbl.setStyleSheet(f"font-size: 11.5px; color: {COLOR_MUTED}; border: none;")
+            text_col.addWidget(desc_lbl)
+            row_layout.addLayout(text_col, stretch=1)
+
+            combo = QComboBox()
+            combo.addItem("Auto-Start on Boot / Login", "ENABLED")
+            combo.addItem("Manual Start Only (On-Demand)", "MANUAL")
+            combo.setMinimumWidth(225)
+            combo.setStyleSheet(f"""
+                QComboBox {{
+                    background-color: #0f172a;
+                    color: {COLOR_TEXT};
+                    border: 1px solid {COLOR_BORDER};
+                    border-radius: 6px;
+                    padding: 5px 10px;
+                    font-size: 12px;
+                }}
+                QComboBox QAbstractItemView {{
+                    background-color: #1e293b;
+                    color: {COLOR_TEXT};
+                    selection-background-color: {COLOR_ACCENT};
+                }}
+            """)
+            cur_mode = AutostartManager.get_mode(item)
+            idx = 0 if cur_mode == "ENABLED" else 1
+            combo.setCurrentIndex(idx)
+            self._controls[item["id"]] = (item, combo, cur_mode)
+            row_layout.addWidget(combo)
+
+            list_layout.addWidget(row_frame)
+
+        list_layout.addStretch()
+        scroll.setWidget(container)
+        root.addWidget(scroll, stretch=1)
+
+        # Footer buttons
+        footer = QHBoxLayout()
+        footer.addStretch()
+
+        btn_cancel = QPushButton("Cancel")
+        btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_cancel.setStyleSheet(
+            f"background-color: rgba(255,255,255,0.06); border: 1px solid {COLOR_BORDER}; color: {COLOR_TEXT}; padding: 7px 18px; border-radius: 6px;"
+        )
+        btn_cancel.clicked.connect(self.reject)
+        footer.addWidget(btn_cancel)
+
+        btn_apply = QPushButton("✔ Save & Apply Startup Settings")
+        btn_apply.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_apply.setStyleSheet(
+            f"background-color: {COLOR_ACCENT}; border: 1px solid #38bdf8; color: #ffffff; font-weight: bold; padding: 7px 18px; border-radius: 6px;"
+        )
+        btn_apply.clicked.connect(self._on_apply)
+        footer.addWidget(btn_apply)
+
+        root.addLayout(footer)
+
+    def _apply_desktop_defaults(self):
+        for item_id, (item, combo, _) in self._controls.items():
+            combo.setCurrentIndex(0 if item.get("desktop_default") else 1)
+
+    def _apply_minimal_ram(self):
+        for item_id, (item, combo, _) in self._controls.items():
+            keep_on = item_id in ("lowram-boost", "firewall-sandbox")
+            combo.setCurrentIndex(0 if keep_on else 1)
+
+    def _on_apply(self):
+        self.pending_commands = []
+        for item_id, (item, combo, orig_mode) in self._controls.items():
+            desired = combo.currentData()
+            # Always allow re-applying Conky if user explicitly kept or toggled it on so broken paths heal
+            if desired != orig_mode or (item_id == "detailed-conky" and desired == "ENABLED"):
+                arg = "on" if desired == "ENABLED" else "off"
+                script_path = REPO_ROOT / item["script"]
+                cmd = ["bash", str(script_path), item["flag"], arg]
+                if item.get("requires_root") and os.geteuid() != 0:
+                    if shutil.which("pkexec"):
+                        cmd = ["pkexec"] + cmd
+                    else:
+                        cmd = ["sudo"] + cmd
+                self.pending_commands.append((item, cmd, desired))
+        self.accept()
+
+
 class StatusAuditWorker(QThread):
     """Runs all module status checks in a background thread."""
     module_checked = Signal(str, str, str)
@@ -2546,6 +3074,31 @@ class MainWindow(QMainWindow):
         """)
         self.btn_refresh.clicked.connect(self.refresh_all_statuses)
         top_row.addWidget(self.btn_refresh)
+
+        self.btn_settings = QPushButton("⚙ Settings")
+        self.btn_settings.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_settings.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_settings.setToolTip("Configure Auto-Start vs Manual Start per application")
+        self.btn_settings.setStyleSheet(f"""
+            QPushButton {{
+                background-color: rgba(255, 255, 255, 0.06);
+                color: {COLOR_TEXT};
+                font-size: 12px;
+                padding: 6px 12px;
+                border: 1px solid {COLOR_BORDER};
+                border-radius: 6px;
+                outline: none;
+            }}
+            QPushButton:hover {{
+                background-color: rgba(255, 255, 255, 0.12);
+                border-color: {COLOR_CYAN};
+            }}
+            QPushButton:pressed {{
+                background-color: rgba(255, 255, 255, 0.18);
+            }}
+        """)
+        self.btn_settings.clicked.connect(self.open_settings_dialog)
+        top_row.addWidget(self.btn_settings)
 
         self.btn_top_console = QPushButton("💻 Console ▼")
         self.btn_top_console.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -3359,6 +3912,41 @@ class MainWindow(QMainWindow):
         dialog = ModuleDetailsDialog(module, status, status_text, self)
         dialog.action_requested.connect(self.handle_module_action)
         dialog.exec()
+
+    def open_settings_dialog(self):
+        dialog = SettingsDialog(self.module_cards, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.pending_commands:
+            self.ensure_console_expanded()
+            user_applied = 0
+            root_cmds = []
+            for item, cmd, desired in dialog.pending_commands:
+                label = "AUTO-START" if desired == "ENABLED" else "MANUAL"
+                if item.get("requires_root") and os.geteuid() != 0:
+                    root_cmds.append((item, cmd, label))
+                    continue
+                try:
+                    res = subprocess.run(cmd, cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=10)
+                    color = COLOR_GREEN if res.returncode == 0 else COLOR_RED
+                    self.append_console_html(
+                        f"<b style='color:{color}'>[SETTINGS]</b> {html.escape(item['title'])} -> <b>{label}</b><br>"
+                    )
+                    if res.returncode == 0:
+                        user_applied += 1
+                    elif res.stderr.strip():
+                        self.append_console_html(f"<span style='color:{COLOR_RED}'>{html.escape(res.stderr.strip())}</span><br>")
+                except Exception as exc:
+                    self.append_console_html(
+                        f"<b style='color:{COLOR_RED}'>[SETTINGS ERROR]</b> {html.escape(item['title'])}: {html.escape(str(exc))}<br>"
+                    )
+
+            for item, cmd, label in root_cmds:
+                self.append_console_html(
+                    f"<b style='color:{COLOR_CYAN}'>[SETTINGS]</b> Requesting root authorization for {html.escape(item['title'])} -> <b>{label}</b>...<br>"
+                )
+                self.execute_shell_command(cmd, REPO_ROOT, item["id"])
+
+            if user_applied > 0 and not root_cmds:
+                self.refresh_all_statuses()
 
 
     def closeEvent(self, event):

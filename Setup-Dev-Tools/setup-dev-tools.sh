@@ -181,10 +181,10 @@ detect_arch() {
 # 1. Component: Modern CLI PowerTools
 # ---------------------------------------------------------------------------
 install_cli_powertools() {
-    print_section "[1/5] Installing Modern CLI PowerTools (ripgrep, fzf, bat, eza, zoxide)"
+    print_section "[1/5] Installing Modern CLI PowerTools (ripgrep, fzf, bat, fd, eza, zoxide, xh)"
 
     print_info "Checking core packages from Debian repositories..."
-    local cli_pkgs=(ripgrep fzf bat curl ca-certificates jq)
+    local cli_pkgs=(ripgrep fzf bat fd-find curl ca-certificates jq)
     local missing_cli=()
     for p in "${cli_pkgs[@]}"; do
         dpkg -s "$p" >/dev/null 2>&1 || missing_cli+=("$p")
@@ -192,13 +192,42 @@ install_cli_powertools() {
     if [ "${#missing_cli[@]}" -gt 0 ]; then
         request_sudo_permission "CLI utilities (${missing_cli[*]})"
         sudo apt update -y
-        sudo apt install -y "${missing_cli[@]}"
+        sudo apt install -y "${missing_cli[@]}" || true
     fi
 
     # Handle batcat -> bat symlink on Debian/Ubuntu
     if command -v batcat >/dev/null 2>&1 && [ ! -e "$LOCAL_BIN/bat" ]; then
         ln -s "$(command -v batcat)" "$LOCAL_BIN/bat"
         print_success "Created symlink: $LOCAL_BIN/bat -> batcat"
+    fi
+
+    # Handle fdfind -> fd symlink on Debian/Ubuntu (fallback to upstream sharkdp/fd)
+    if command -v fdfind >/dev/null 2>&1 && [ ! -e "$LOCAL_BIN/fd" ]; then
+        ln -s "$(command -v fdfind)" "$LOCAL_BIN/fd"
+        print_success "Created symlink: $LOCAL_BIN/fd -> fdfind"
+    elif ! command -v fd >/dev/null 2>&1 && [ ! -x "$LOCAL_BIN/fd" ]; then
+        print_info "Installing fd (fast modern find alternative in Rust)..."
+        detect_arch
+        local fd_target="${ARCH}-unknown-linux-gnu"
+        local fd_url
+        fd_url=$(curl -fsSL "https://api.github.com/repos/sharkdp/fd/releases/latest" 2>/dev/null \
+            | grep -Po "\"browser_download_url\": *\"\K[^\"]*fd-[^\"]*${fd_target}\.tar\.gz" | head -n1 || true)
+        if [ -n "$fd_url" ]; then
+            local fd_tmp
+            fd_tmp="$(mktemp -d)"
+            if curl -fsSL "$fd_url" -o "${fd_tmp}/fd.tar.gz" && tar -xzf "${fd_tmp}/fd.tar.gz" -C "$fd_tmp"; then
+                local fd_bin
+                fd_bin=$(find "$fd_tmp" -type f -name "fd" | head -n1 || true)
+                if [ -n "$fd_bin" ]; then
+                    mv "$fd_bin" "$LOCAL_BIN/fd"
+                    chmod +x "$LOCAL_BIN/fd"
+                    print_success "Installed fd binary to $LOCAL_BIN/fd"
+                fi
+            fi
+            rm -rf "$fd_tmp"
+        fi
+    else
+        print_success "fd is already installed."
     fi
 
     # Install eza (modern fast ls in Rust)
@@ -238,6 +267,34 @@ install_cli_powertools() {
         rm -rf "$zox_tmp"
     else
         print_success "zoxide is already installed."
+    fi
+
+    # Install xh (lightweight Rust HTTP/API client replacing heavy Electron clients)
+    if ! command -v xh >/dev/null 2>&1 && [ ! -x "$LOCAL_BIN/xh" ]; then
+        print_info "Installing xh (fast CLI HTTP/REST tester)..."
+        detect_arch
+        local xh_target="${ARCH}-unknown-linux-musl"
+        local xh_url
+        xh_url=$(curl -fsSL "https://api.github.com/repos/ducaale/xh/releases/latest" 2>/dev/null \
+            | grep -Po "\"browser_download_url\": *\"\K[^\"]*xh-[^\"]*${xh_target}\.tar\.gz" | head -n1 || true)
+        if [ -n "$xh_url" ]; then
+            local xh_tmp
+            xh_tmp="$(mktemp -d)"
+            if curl -fsSL "$xh_url" -o "${xh_tmp}/xh.tar.gz" && tar -xzf "${xh_tmp}/xh.tar.gz" -C "$xh_tmp"; then
+                local xh_bin
+                xh_bin=$(find "$xh_tmp" -type f -name "xh" | head -n1 || true)
+                if [ -n "$xh_bin" ]; then
+                    mv "$xh_bin" "$LOCAL_BIN/xh"
+                    chmod +x "$LOCAL_BIN/xh"
+                    print_success "Installed xh binary to $LOCAL_BIN/xh"
+                fi
+            fi
+            rm -rf "$xh_tmp"
+        else
+            print_warning "Direct release download of xh failed; skipping xh."
+        fi
+    else
+        print_success "xh is already installed."
     fi
 
     print_success "CLI PowerTools successfully installed!"
@@ -282,11 +339,54 @@ install_git_tools() {
         print_success "LazyGit is already installed."
     fi
 
+    # Install delta (syntax-highlighted git diff pager)
+    if ! command -v delta >/dev/null 2>&1 && [ ! -x "$LOCAL_BIN/delta" ]; then
+        local delta_cand
+        delta_cand=$(apt-cache policy git-delta 2>/dev/null | awk '/Candidate:/ {print $2}' || true)
+        if [ -n "$delta_cand" ] && [ "$delta_cand" != "(none)" ]; then
+            request_sudo_permission "git-delta diff pager"
+            sudo apt install -y git-delta
+        else
+            print_info "Installing delta (syntax-highlighted Git diff pager in Rust)..."
+            detect_arch
+            local delta_target="${ARCH}-unknown-linux-musl"
+            local delta_url
+            delta_url=$(curl -fsSL "https://api.github.com/repos/dandavison/delta/releases/latest" 2>/dev/null \
+                | grep -Po "\"browser_download_url\": *\"\K[^\"]*delta-[^\"]*${delta_target}\.tar\.gz" | head -n1 || true)
+            if [ -n "$delta_url" ]; then
+                local delta_tmp
+                delta_tmp="$(mktemp -d)"
+                if curl -fsSL "$delta_url" -o "${delta_tmp}/delta.tar.gz" && tar -xzf "${delta_tmp}/delta.tar.gz" -C "$delta_tmp"; then
+                    local delta_bin
+                    delta_bin=$(find "$delta_tmp" -type f -name "delta" | head -n1 || true)
+                    if [ -n "$delta_bin" ]; then
+                        mv "$delta_bin" "$LOCAL_BIN/delta"
+                        chmod +x "$LOCAL_BIN/delta"
+                        print_success "Installed delta to $LOCAL_BIN/delta"
+                    fi
+                fi
+                rm -rf "$delta_tmp"
+            else
+                print_warning "Failed to download delta; skipping delta."
+            fi
+        fi
+    else
+        print_success "delta is already installed."
+    fi
+
     # Configure helpful, safe Git defaults (scoped to TARGET_USER/TARGET_HOME)
     print_info "Configuring sensible Git defaults (safe directory, main branch, color UI)..."
     run_as_target_user git config --global init.defaultBranch main 2>/dev/null || true
     run_as_target_user git config --global color.ui auto 2>/dev/null || true
     run_as_target_user git config --global core.autocrlf input 2>/dev/null || true
+
+    if command -v delta >/dev/null 2>&1 || [ -x "$LOCAL_BIN/delta" ]; then
+        run_as_target_user git config --global core.pager delta 2>/dev/null || true
+        run_as_target_user git config --global interactive.diffFilter "delta --color-only" 2>/dev/null || true
+        run_as_target_user git config --global delta.navigate true 2>/dev/null || true
+        run_as_target_user git config --global delta.line-numbers true 2>/dev/null || true
+        print_success "Configured Git to use delta diff pager."
+    fi
 
     # Useful git aliases
     run_as_target_user git config --global alias.st "status -s" 2>/dev/null || true
@@ -673,12 +773,15 @@ do_status() {
     echo "  - ripgrep (rg) : $(command -v rg 2>/dev/null || echo 'Not installed')"
     echo "  - fzf          : $(command -v fzf 2>/dev/null || echo 'Not installed')"
     echo "  - bat          : $(command -v bat 2>/dev/null || command -v batcat 2>/dev/null || ([ -x "$LOCAL_BIN/bat" ] && echo "$LOCAL_BIN/bat") || echo 'Not installed')"
+    echo "  - fd           : $(command -v fd 2>/dev/null || command -v fdfind 2>/dev/null || ([ -x "$LOCAL_BIN/fd" ] && echo "$LOCAL_BIN/fd") || echo 'Not installed')"
     echo "  - eza          : $(command -v eza 2>/dev/null || ([ -x "$LOCAL_BIN/eza" ] && echo "$LOCAL_BIN/eza") || echo 'Not installed')"
     echo "  - zoxide       : $(command -v zoxide 2>/dev/null || ([ -x "$LOCAL_BIN/zoxide" ] && echo "$LOCAL_BIN/zoxide") || echo 'Not installed')"
+    echo "  - xh           : $(command -v xh 2>/dev/null || ([ -x "$LOCAL_BIN/xh" ] && echo "$LOCAL_BIN/xh") || echo 'Not installed')"
 
     echo
     echo -e "${BOLD}2. Git & LazyGit:${RESET}"
     echo "  - git          : $(command -v git 2>/dev/null || echo 'Not installed')"
+    echo "  - delta        : $(command -v delta 2>/dev/null || ([ -x "$LOCAL_BIN/delta" ] && echo "$LOCAL_BIN/delta") || echo 'Not installed')"
     echo "  - lazygit      : $(command -v lazygit 2>/dev/null || ([ -x "$LOCAL_BIN/lazygit" ] && echo "$LOCAL_BIN/lazygit") || echo 'Not installed')"
 
     echo
@@ -719,8 +822,8 @@ do_interactive_install() {
 
     echo "Select which components to install:"
     echo
-    echo -e "  ${BOLD}[1]${RESET} Modern CLI PowerTools (ripgrep, fzf, bat, eza, zoxide)"
-    echo -e "  ${BOLD}[2]${RESET} Git Workflow & LazyGit TUI (lazygit, safe configs, aliases)"
+    echo -e "  ${BOLD}[1]${RESET} Modern CLI PowerTools (ripgrep, fzf, bat, fd, eza, zoxide, xh)"
+    echo -e "  ${BOLD}[2]${RESET} Git Workflow & LazyGit TUI (lazygit, delta, safe configs, aliases)"
     echo -e "  ${BOLD}[3]${RESET} Dev Runtimes (uv Python, fnm Node.js, C/C++ toolchain)"
     echo -e "  ${BOLD}[4]${RESET} Lightweight Containers (Docker Engine / Podman + lazydocker)"
     echo -e "  ${BOLD}[5]${RESET} Local AI Copilot CLI ('ai' command wired to llama.cpp)"
@@ -780,13 +883,17 @@ do_uninstall() {
         fi
     fi
 
-    if confirm_prompt "Remove custom binaries from $LOCAL_BIN (lazygit, lazydocker, ai, eza, zoxide, fnm)?" "y"; then
-        rm -f "$LOCAL_BIN/lazygit" "$LOCAL_BIN/lazydocker" "$LOCAL_BIN/ai" "$LOCAL_BIN/eza" "$LOCAL_BIN/bat" "$LOCAL_BIN/zoxide" "$LOCAL_BIN/fnm"
+    if confirm_prompt "Remove custom binaries from $LOCAL_BIN (lazygit, lazydocker, ai, fd, xh, delta, eza, zoxide, fnm)?" "y"; then
+        rm -f "$LOCAL_BIN/lazygit" "$LOCAL_BIN/lazydocker" "$LOCAL_BIN/ai" "$LOCAL_BIN/fd" "$LOCAL_BIN/xh" "$LOCAL_BIN/delta" "$LOCAL_BIN/eza" "$LOCAL_BIN/bat" "$LOCAL_BIN/zoxide" "$LOCAL_BIN/fnm"
+        if [ "$(run_as_target_user git config --global core.pager 2>/dev/null || true)" = "delta" ]; then
+            run_as_target_user git config --global --unset core.pager 2>/dev/null || true
+            run_as_target_user git config --global --unset interactive.diffFilter 2>/dev/null || true
+        fi
         print_success "Removed binaries from $LOCAL_BIN"
     fi
 
-    if confirm_prompt "Uninstall APT packages (ripgrep, fzf, bat, docker.io, docker-cli, docker-compose)?" "n"; then
-        for pkg in ripgrep fzf bat docker.io docker-cli containerd docker-compose docker-compose-v2 podman; do
+    if confirm_prompt "Uninstall APT packages (ripgrep, fzf, bat, fd-find, git-delta, docker.io, docker-cli, docker-compose)?" "n"; then
+        for pkg in ripgrep fzf bat fd-find git-delta docker.io docker-cli containerd docker-compose docker-compose-v2 podman; do
             if dpkg -s "$pkg" >/dev/null 2>&1; then
                 sudo apt remove -y "$pkg" || true
             fi
