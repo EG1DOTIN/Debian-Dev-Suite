@@ -197,7 +197,48 @@ To remove or revert Hindi typing components:
 
 ---
 
-## 7. Troubleshooting
+## 7. Folder Structure & Python Architecture
+
+```text
+Setup-Hinglish/
+├── main.py                      # Localhost Easy Hindi Typing HTTP server entrypoint
+├── hinglish-to-hindi-typing.sh  # System IBus + m17n setup, --suggestions/--direct, autostart toggle
+├── easy-hindi-typing.sh         # Background daemon launcher (start/stop/foreground/status/--install)
+├── test_suite.sh                # 26 automated bash, Python, CSP, and phonetic Node.js regression tests
+├── README.md                    # Complete phonetic typing, CLI & server documentation
+├── src/                         # Modular Python loopback HTTP server package
+│   ├── __init__.py              # Public exports (serve_app, build_parser, LocalhostRequestHandler)
+│   ├── config.py                # DEFAULT_HOST (127.0.0.1), DEFAULT_PORT (8765), BLOCKED_FILES, CSP_POLICY, resolve_web_directory()
+│   ├── handler.py               # LocalhostRequestHandler & create_handler_class() (blocks dotfiles/symlinks, disables listings)
+│   ├── network.py               # is_port_in_use(), is_easy_hindi_instance(), find_available_port(), open_browser_later()
+│   └── server.py                # build_parser() & serve_app() (ThreadingHTTPServer bound to 127.0.0.1)
+└── easy-hindi-typing/           # 100% offline static HTML/CSS/JS phonetic web notepad assets
+    ├── index.html               # Notepad DOM, virtual keyboard, symbols bar
+    ├── style.css                # Dark/Light theme styling
+    ├── app.js                   # Caret-aligned popup UI & clipboard/download logic
+    ├── words.js                 # Offline Hinglish vocabulary dataset
+    ├── transliterate.js         # Phonetic Devanagari engine (testable standalone via Node.js)
+    ├── easy-hindi-typing.desktop# Application menu shortcut template
+    └── icon.svg                 # Application icon
+```
+
+### Direct `main.py` Server Invocation Examples
+```bash
+cd Setup-Hinglish
+
+# Run foreground server on custom loopback port without opening a browser
+python3 main.py --port 8766 --no-browser
+
+# Serve explicit web directory (used by ~/.local/share/dev-setups/easy-hindi-typing installs)
+python3 main.py --web-dir ./easy-hindi-typing --port 8765
+
+# Run automated 26-case verification test suite
+./test_suite.sh
+```
+
+---
+
+## 8. Troubleshooting
 
 1. **Hotkey (`Super + Space`) does not switch:**  
    In GNOME (Ubuntu/Debian), open **Settings $\rightarrow$ Keyboard $\rightarrow$ Keyboard Shortcuts $\rightarrow$ Switch to next input source** and verify it is set to `Super + Space`.

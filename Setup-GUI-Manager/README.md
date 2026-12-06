@@ -2,7 +2,7 @@
 
 Part of the **[Debian Dev Suite](https://github.com/)**.
 
-**Debian Dev Suite Manager (v1.1.0)** is a modern, high-performance, native graphical control center for managing your complete Debian/MX Linux development environment. It provides a visual dashboard to audit installed components, trigger one-click installations or clean uninstalls, watch live shell commands stream in an embedded terminal, and inspect detailed diagnostic health reports.
+**Debian Dev Suite Manager (v1.2.0)** is a modern, high-performance, native graphical control center for managing your complete Debian/MX Linux development environment. It provides a visual dashboard to audit installed components, trigger one-click installations or clean uninstalls, watch live shell commands stream in an embedded terminal, and inspect detailed diagnostic health reports.
 
 ![Debian Dev Suite GUI Manager](gui-manager-preview.png)
 
@@ -11,7 +11,7 @@ Part of the **[Debian Dev Suite](https://github.com/)**.
 ## Key Features
 
 ### 1. Visual Installation & Health Audit
-- **Real-Time Module Discovery**: Scans all 17 Debian-Dev-Suite modules asynchronously and categorizes each into:
+- **Real-Time Module Discovery**: Scans all 21 Debian-Dev-Suite modules asynchronously and categorizes each into:
   - 🟢 **INSTALLED**: Active, configured, and verified.
   - 🟡 **PARTIAL**: Installed but requires configuration (e.g. dotfiles, stopped service).
   - ⚪ **AVAILABLE**: Not yet installed, ready for 1-click installation.
@@ -39,6 +39,52 @@ Part of the **[Debian Dev Suite](https://github.com/)**.
   - 🇮🇳 **Easy Hindi Typing Web App** (`http://127.0.0.1:8765`)
   - 📦 **VirtualBox VM Manager**
   - ☁️ **Google Drive Folder** (`~/GoogleDrive`)
+
+### 5. Per-App Startup Mode Settings (Auto-Start vs Manual Start)
+- **Settings Dialog (`⚙ Settings`)**: Configure individual background services and desktop utilities independently between **Auto-Start on Boot/Login** and **Manual Start Only (On-Demand)**.
+- **Bulk Presets**: Includes quick actions to reset to balanced defaults (**Minimal/Default**) or set all background services to **All Manual** for ultra-low boot RAM.
+- **Supported Services & Utilities**: Conky System Monitor, Forgejo (`127.0.0.1:3000`), LibreChat (`127.0.0.1:3080`), Brightness Auto-Restore, Google Drive Mount, local `llama-server` AI, Hinglish IBus Daemon, UFW Firewall, `earlyoom` Low-RAM Guard, and ZRAM Compressed Swap.
+
+---
+
+## Folder Structure
+
+```text
+Setup-GUI-Manager/
+├── main.py                      # Entrypoint (--version, --help, PySide6 QApplication boot)
+├── setup-manager.sh             # CLI wrapper (--launch, --status, --create-venv, --install, --uninstall)
+├── debian-dev-manager.desktop   # XDG Desktop application menu shortcut
+├── debian-dev-suite.svg         # Scalable vector application icon
+├── README.md                    # Complete GUI Manager & Python module documentation
+└── src/                         # Modular PySide6 application package
+    ├── __init__.py              # Package re-exports
+    ├── constants.py             # Paths, version loader, user resolution, palette & ModernStyleSheet
+    ├── ansi.py                  # ANSIColorConverter (ANSI SGR -> safe HTML)
+    ├── system_inspector.py      # SystemInspector & SysInfoWorker (OS/CPU/RAM/GPU/init thread)
+    ├── module_detector.py       # ModuleDetector & StatusAuditWorker (21 rootless module audits)
+    ├── modules_catalog.py       # MODULES_CONFIG registry for all 21 suite modules
+    ├── autostart.py             # AutostartManager querying per-app Auto-Start vs Manual status
+    ├── widgets.py               # CleanNoFocusProxyStyle & ModuleCardWidget
+    ├── dialogs.py               # ModuleDetailsDialog (4 tabs) & SettingsDialog
+    └── main_window.py           # MainWindow dashboard, filters, QProcess console & launchers
+```
+
+---
+
+## Python Architecture, Classes & Procedures Reference
+
+| Source File | Primary Symbols | Responsibility |
+|---|---|---|
+| `main.py` | `main()` | Parses `--version` / `--help`, initializes `QApplication` with `CleanNoFocusProxyStyle("Fusion")`, and shows `MainWindow`. |
+| `src/constants.py` | `ensure_xdg_runtime_dir()`, `load_suite_version()`, `resolve_target_user()`, `ModernStyleSheet`, `MODULE_BADGES` | Resolves `REPO_ROOT`, invoking user under `sudo`/`pkexec`, version from `../VERSION`, dark Slate QSS stylesheet, and monogram badges. |
+| `src/ansi.py` | `ANSIColorConverter.to_html(text)` | Escapes raw HTML, strips cursor sequences, and converts ANSI SGR color/bold codes into HTML `<span>` styling. |
+| `src/system_inspector.py` | `SystemInspector.get_system_summary()`, `SysInfoWorker` | Rootless async collector reading `/etc/os-release`, `uname`, PID 1 init (`systemd` vs SysVinit), `/proc/cpuinfo`, `/proc/meminfo`, and `nvidia-smi`/`lspci`. |
+| `src/module_detector.py` | `ModuleDetector.check_*()`, `StatusAuditWorker` | Provides 21 rootless status checks (`INSTALLED`, `STOPPED`, `PARTIAL`, `NOT_INSTALLED`) executed asynchronously on `QThread`. |
+| `src/modules_catalog.py` | `MODULES_CONFIG` | Declarative metadata registry (commands, tags, install paths, privileges, CLI guides, and upstream credits) for all 21 modules. |
+| `src/autostart.py` | `AutostartManager.AUTOSTART_ITEMS`, `AutostartManager.get_mode(item)` | Queries `--autostart status` / `autostart status` across 10 toggleable services/utilities and distinguishes `ENABLED` vs `MANUAL`. |
+| `src/widgets.py` | `CleanNoFocusProxyStyle`, `ModuleCardWidget` | Suppresses dotted focus marquees and renders responsive module cards emitting `action_triggered(module_id, action)`. |
+| `src/dialogs.py` | `ModuleDetailsDialog`, `SettingsDialog` | Implements the 4-tab details modal (`Overview`, `CLI`, `Third-Party`, `README`) and the `⚙ Settings` per-app startup configurator with bulk presets. |
+| `src/main_window.py` | `MainWindow` | Hosts header telemetry, category/search filters, responsive 1–2 column grid reflow, embedded `QProcess` live console with stdin input, and `trigger_launch()`/`open_settings_dialog()`. |
 
 ---
 

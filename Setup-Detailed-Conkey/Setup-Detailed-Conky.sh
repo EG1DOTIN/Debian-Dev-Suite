@@ -36,14 +36,22 @@ fi
 # Constants & Directory Paths
 # ------------------------------------------------------------------------------
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TARGET_USER="${SUDO_USER:-$USER}"
+TARGET_USER="${SUDO_USER:-}"
+if [ -z "$TARGET_USER" ] && [ -n "${PKEXEC_UID:-}" ]; then
+    TARGET_USER="$(getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f1 || true)"
+fi
+TARGET_USER="${TARGET_USER:-${USER:-$(id -un)}}"
+TARGET_GROUP="$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")"
 TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || echo "${HOME:-/home/$TARGET_USER}")"
+USER_LOCAL_BIN="${TARGET_HOME}/.local/bin"
+USER_BIN_LINK="${USER_LOCAL_BIN}/detailed-conky"
 USER_CONFIG_DIR="${TARGET_HOME}/.config/conky"
 USER_CONFIG_FILE="${USER_CONFIG_DIR}/conky.conf"
 AUTOSTART_DIR="${TARGET_HOME}/.config/autostart"
 AUTOSTART_FILE="${AUTOSTART_DIR}/conky.desktop"
 MX_STARTUP_DIR="${TARGET_HOME}/.conky"
 MX_STARTUP_FILE="${MX_STARTUP_DIR}/conky-startup.sh"
+ANTIX_STARTUP_FILE="${TARGET_HOME}/.desktop-session/startup"
 ZOOM_PREF_FILE="${USER_CONFIG_DIR}/zoom_profile"
 
 # ANSI Colors for Clean CLI Presentation
@@ -440,8 +448,12 @@ do_install() {
 
     # Ensure target directories exist
     mkdir -p "${USER_CONFIG_DIR}"
+    mkdir -p "${USER_LOCAL_BIN}"
     mkdir -p "${AUTOSTART_DIR}"
     mkdir -p "${MX_STARTUP_DIR}"
+
+    # Stable user-space launcher symlink so autostart survives repo moves
+    ln -sf "${SCRIPT_DIR}/Setup-Detailed-Conky.sh" "${USER_BIN_LINK}"
 
     # Generate workspace config and user config
     local local_conf="${SCRIPT_DIR}/conky.conf"
@@ -450,31 +462,14 @@ do_install() {
     cp -f "${local_conf}" "${USER_CONFIG_FILE}"
     log_success "Configuration installed to ${USER_CONFIG_FILE}"
 
-    # Setup Universal Desktop Autostart (~/.config/autostart/conky.desktop)
-    cat << EOF > "${AUTOSTART_FILE}"
-[Desktop Entry]
-Type=Application
-Exec=${SCRIPT_DIR}/Setup-Detailed-Conky.sh --start
-Hidden=false
-NoDisplay=false
-X-GNOME-Autostart-enabled=true
-Name=Conky System Monitor
-Comment=Start Detailed Conky System Monitor automatically on desktop login
-EOF
-    chmod 644 "${AUTOSTART_FILE}"
+    # Setup Universal Desktop Autostart & MX Linux Hook (with 3s login settle delay)
+    _write_conky_autostart_entries "false"
     log_success "Universal Desktop Autostart registered at ${AUTOSTART_FILE}"
-
-    # Setup MX Linux Desktop Integration Hook (~/.conky/conky-startup.sh)
-    cat << EOF > "${MX_STARTUP_FILE}"
-#!/bin/bash
-exec "${SCRIPT_DIR}/Setup-Detailed-Conky.sh" --start
-EOF
-    chmod 755 "${MX_STARTUP_FILE}"
     log_success "MX Linux compatibility hook registered at ${MX_STARTUP_FILE}"
 
-    # Adjust permissions if executed under sudo
-    if [ "$EUID" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
-        chown -R "${TARGET_USER}:${TARGET_USER}" "${USER_CONFIG_DIR}" "${AUTOSTART_FILE}" "${MX_STARTUP_DIR}" 2>/dev/null || true
+    # Adjust permissions if executed under sudo/pkexec
+    if [ "${EUID:-$(id -u)}" -eq 0 ] && [ -n "${TARGET_USER:-}" ]; then
+        chown -R "${TARGET_USER}:${TARGET_GROUP}" "${USER_CONFIG_DIR}" "${USER_BIN_LINK}" "${AUTOSTART_FILE}" "${MX_STARTUP_DIR}" 2>/dev/null || true
     fi
 
     # Restart Conky immediately
@@ -495,10 +490,15 @@ do_uninstall() {
     # 1. Stop any running instances
     do_stop
 
-    # 2. Remove autostart desktop entry
+    # 2. Remove autostart desktop entry & launcher symlink
     if [ -f "${AUTOSTART_FILE}" ]; then
         rm -f "${AUTOSTART_FILE}"
         log_success "Removed autostart entry: ${AUTOSTART_FILE}"
+    fi
+    rm -f "${USER_BIN_LINK}"
+    if [ -f "${ANTIX_STARTUP_FILE}" ]; then
+        sed -i '/detailed-conky/d' "${ANTIX_STARTUP_FILE}" 2>/dev/null || true
+        sed -i '/Setup-Detailed-Conky\.sh/d' "${ANTIX_STARTUP_FILE}" 2>/dev/null || true
     fi
 
     # 3. Remove MX Linux hook
@@ -538,7 +538,17 @@ do_status() {
 
     echo -e "${BOLD}2. Autostart Configuration:${NC}"
     if [ -f "${AUTOSTART_FILE}" ]; then
-        echo -e "   XDG Autostart: ${GREEN}✓ ENABLED${NC} (${AUTOSTART_FILE})"
+        if grep -q "^Hidden=true" "${AUTOSTART_FILE}" 2>/dev/null; then
+            echo -e "   XDG Autostart: ${AMBER}○ MANUAL ONLY${NC} (Hidden=true in ${AUTOSTART_FILE})"
+        else
+            local exec_target
+            exec_target=$(awk -F= '/^Exec=/{print $2; exit}' "${AUTOSTART_FILE}" 2>/dev/null | awk '{print $1}')
+            if [ -n "$exec_target" ] && [ ! -x "$exec_target" ]; then
+                echo -e "   XDG Autostart: ${RED}⚠ BROKEN TARGET${NC} (${exec_target} missing; re-run --autostart on)"
+            else
+                echo -e "   XDG Autostart: ${GREEN}✓ ENABLED${NC} (${AUTOSTART_FILE})"
+            fi
+        fi
     else
         echo -e "   XDG Autostart: ${SLATE}○ DISABLED${NC}"
     fi
@@ -572,6 +582,84 @@ do_status() {
     echo ""
 }
 
+_write_conky_autostart_entries() {
+    local hidden_flag="${1:-false}"
+    local launch_cmd="${USER_BIN_LINK}"
+    [ -e "${launch_cmd}" ] || launch_cmd="${SCRIPT_DIR}/Setup-Detailed-Conky.sh"
+
+    mkdir -p "${USER_LOCAL_BIN}" "${AUTOSTART_DIR}" "${MX_STARTUP_DIR}"
+    ln -sf "${SCRIPT_DIR}/Setup-Detailed-Conky.sh" "${USER_BIN_LINK}" 2>/dev/null || true
+
+    local x_enabled="true"
+    [ "$hidden_flag" = "true" ] && x_enabled="false"
+
+    cat << EOF > "${AUTOSTART_FILE}"
+[Desktop Entry]
+Type=Application
+Exec=${launch_cmd} --start delayed
+Hidden=${hidden_flag}
+NoDisplay=false
+X-GNOME-Autostart-enabled=${x_enabled}
+X-GNOME-Autostart-Delay=3
+StartupNotify=false
+Name=Conky System Monitor
+Comment=Start Detailed Conky System Monitor automatically on desktop login
+EOF
+    chmod 644 "${AUTOSTART_FILE}"
+
+    if [ "$hidden_flag" = "false" ]; then
+        cat << EOF > "${MX_STARTUP_FILE}"
+#!/usr/bin/env bash
+exec "${launch_cmd}" --start delayed
+EOF
+        chmod 755 "${MX_STARTUP_FILE}"
+        if [ -f "${ANTIX_STARTUP_FILE}" ] && ! grep -q "detailed-conky\|Setup-Detailed-Conky.sh" "${ANTIX_STARTUP_FILE}" 2>/dev/null; then
+            echo "\"${launch_cmd}\" --start delayed &" >> "${ANTIX_STARTUP_FILE}"
+        fi
+    else
+        rm -f "${MX_STARTUP_FILE}"
+        if [ -f "${ANTIX_STARTUP_FILE}" ]; then
+            sed -i '/detailed-conky/d' "${ANTIX_STARTUP_FILE}" 2>/dev/null || true
+            sed -i '/Setup-Detailed-Conky\.sh/d' "${ANTIX_STARTUP_FILE}" 2>/dev/null || true
+        fi
+    fi
+
+    if [ "${EUID:-$(id -u)}" -eq 0 ] && [ -n "${TARGET_USER:-}" ]; then
+        chown -R "${TARGET_USER}:${TARGET_GROUP}" "${USER_BIN_LINK}" "${AUTOSTART_FILE}" "${MX_STARTUP_DIR}" 2>/dev/null || true
+    fi
+}
+
+manage_autostart() {
+    local action="${1:-status}"
+    case "$action" in
+        enable|on|auto|--enable|--on|yes)
+            _write_conky_autostart_entries "false"
+            log_success "Conky autostart ENABLED (3s login settle delay at ${AUTOSTART_FILE})."
+            ;;
+        disable|off|on-demand|manual|--disable|--off|no)
+            _write_conky_autostart_entries "true"
+            log_info "Conky set to MANUAL start only (autostart disabled at ${AUTOSTART_FILE})."
+            ;;
+        status|--status)
+            if [ -f "${AUTOSTART_FILE}" ] && ! grep -q "^Hidden=true" "${AUTOSTART_FILE}" 2>/dev/null; then
+                local exec_target
+                exec_target=$(awk -F= '/^Exec=/{print $2; exit}' "${AUTOSTART_FILE}" 2>/dev/null | awk '{print $1}')
+                if [ -n "$exec_target" ] && [ ! -e "$exec_target" ]; then
+                    echo "BROKEN (${exec_target})"
+                    return 1
+                fi
+                echo "ENABLED"
+            else
+                echo "MANUAL"
+            fi
+            ;;
+        *)
+            log_error "Unknown autostart action: '$action' (use on|off|status)"
+            exit 1
+            ;;
+    esac
+}
+
 # ------------------------------------------------------------------------------
 # Action: Start, Stop, Restart
 # ------------------------------------------------------------------------------
@@ -586,6 +674,15 @@ do_start() {
     if [ ! -f "$conf" ]; then
         log_error "Configuration file not found. Run '--install' first."
         exit 1
+    fi
+
+    # Repair stale autostart Exec target if previously installed from a moved repo path
+    if [ -f "${AUTOSTART_FILE}" ] && ! grep -q "^Hidden=true" "${AUTOSTART_FILE}" 2>/dev/null; then
+        local cur_exec
+        cur_exec=$(awk -F= '/^Exec=/{print $2; exit}' "${AUTOSTART_FILE}" 2>/dev/null | awk '{print $1}')
+        if [ -n "$cur_exec" ] && [ ! -x "$cur_exec" ]; then
+            _write_conky_autostart_entries "false"
+        fi
     fi
 
     # Brief delay if invoked during boot to let window manager/wallpaper settle
@@ -745,12 +842,13 @@ do_help() {
     echo -e "  ${CYAN}--install${NC}       Audit hardware, generate customized config, register autostart, & launch"
     echo -e "  ${CYAN}--uninstall${NC}     Cleanly remove autostart entries, user config, and terminate processes"
     echo -e "  ${CYAN}--status${NC}        Show process state, memory RSS, autostart config, and hardware sensor map"
-    echo -e "  ${CYAN}--start${NC}         Launch Conky in the background"
-    echo -e "  ${CYAN}--stop${NC}          Gracefully stop running Conky instances"
-    echo -e "  ${CYAN}--restart${NC}       Stop and restart Conky"
-    echo -e "  ${CYAN}--zoom [LEVEL]${NC}  Enlarge fonts & take full vertical screen (normal, large, xlarge)"
-    echo -e "  ${CYAN}--detect${NC}        Inspect system sensors, battery, and interfaces (live audit)"
-    echo -e "  ${CYAN}--help${NC}          Display this manual"
+    echo -e "  ${CYAN}--start${NC}              Launch Conky in the background"
+    echo -e "  ${CYAN}--stop${NC}               Gracefully stop running Conky instances"
+    echo -e "  ${CYAN}--restart${NC}            Stop and restart Conky"
+    echo -e "  ${CYAN}--autostart [on|off]${NC} Enable Auto-Start on login or set Manual mode"
+    echo -e "  ${CYAN}--zoom [LEVEL]${NC}       Enlarge fonts & take full vertical screen (normal, large, xlarge)"
+    echo -e "  ${CYAN}--detect${NC}             Inspect system sensors, battery, and interfaces (live audit)"
+    echo -e "  ${CYAN}--help${NC}               Display this manual"
     echo ""
     echo -e "${BOLD}EXAMPLES:${NC}"
     echo "  ./Setup-Detailed-Conky.sh --install     # One-step complete permanent setup"
@@ -773,13 +871,22 @@ case "${1:-}" in
         do_status
         ;;
     --start)
-        do_start
+        do_start "${2:-}"
         ;;
     --stop)
         do_stop
         ;;
     --restart|-r)
         do_restart
+        ;;
+    --autostart|autostart)
+        manage_autostart "${2:-status}"
+        ;;
+    --auto|auto)
+        manage_autostart on
+        ;;
+    --on-demand|on-demand)
+        manage_autostart off
         ;;
     --zoom|-z)
         shift

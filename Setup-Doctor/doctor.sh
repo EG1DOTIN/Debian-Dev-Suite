@@ -240,7 +240,7 @@ fi
 
 # 2. Setup-Dev-Tools
 DEV_TOOLS_INSTALLED=0
-for tool in rg fzf eza zoxide lazygit uv fnm docker lazydocker ai; do
+for tool in rg fzf eza zoxide lazygit uv fnm docker lazydocker ai xh delta; do
     if command -v "$tool" >/dev/null 2>&1 || [ -x "$TARGET_HOME/.local/bin/$tool" ] || ([ "$tool" = "fnm" ] && [ -x "$TARGET_HOME/.local/share/fnm/fnm" ]); then
         DEV_TOOLS_INSTALLED=$((DEV_TOOLS_INSTALLED + 1))
     fi
@@ -249,11 +249,15 @@ done
 if command -v bat >/dev/null 2>&1 || command -v batcat >/dev/null 2>&1 || [ -x "$TARGET_HOME/.local/bin/bat" ]; then
     DEV_TOOLS_INSTALLED=$((DEV_TOOLS_INSTALLED + 1))
 fi
+# Check fd / fdfind (Debian packages fd as fdfind)
+if command -v fd >/dev/null 2>&1 || command -v fdfind >/dev/null 2>&1 || [ -x "$TARGET_HOME/.local/bin/fd" ]; then
+    DEV_TOOLS_INSTALLED=$((DEV_TOOLS_INSTALLED + 1))
+fi
 
-if [ "$DEV_TOOLS_INSTALLED" -ge 8 ]; then
-    check_result "PASS" "Setup-Dev-Tools" "$DEV_TOOLS_INSTALLED/11 tools active (CLI tools, Git, Runtimes, AI Copilot)"
+if [ "$DEV_TOOLS_INSTALLED" -ge 10 ]; then
+    check_result "PASS" "Setup-Dev-Tools" "$DEV_TOOLS_INSTALLED/14 tools active (CLI tools, Git/Delta, Runtimes, HTTP, AI Copilot)"
 elif [ "$DEV_TOOLS_INSTALLED" -gt 0 ]; then
-    check_result "WARN" "Setup-Dev-Tools" "Partially installed ($DEV_TOOLS_INSTALLED/11 tools active)"
+    check_result "WARN" "Setup-Dev-Tools" "Partially installed ($DEV_TOOLS_INSTALLED/14 tools active)"
 else
     check_result "INFO" "Setup-Dev-Tools" "Not installed (cd Setup-Dev-Tools && ./setup-dev-tools.sh --install)"
 fi
@@ -333,7 +337,7 @@ fi
 # 11. Setup-Hinglish
 if [ -f "/usr/share/m17n/hi-itrans.mim" ] && command -v ibus >/dev/null 2>&1; then
     check_result "PASS" "Setup-Hinglish" "Active (IBus + GNU m17n table + Easy Hindi Typing localhost app)"
-elif [ -x "$TARGET_HOME/.local/bin/hinglish-launch" ] || [ -x "$TARGET_HOME/.local/bin/easy-hindi-typing" ] || [ -f "$TARGET_HOME/.local/share/dev-setups/easy-hindi-typing/server.py" ]; then
+elif [ -x "$TARGET_HOME/.local/bin/hinglish-launch" ] || [ -x "$TARGET_HOME/.local/bin/easy-hindi-typing" ] || [ -f "$TARGET_HOME/.local/share/dev-setups/easy-hindi-typing/main.py" ] || [ -f "$TARGET_HOME/.local/share/dev-setups/easy-hindi-typing/server.py" ]; then
     check_result "PASS" "Setup-Hinglish" "Configured (Easy Hindi Typing localhost app + dedicated launchers)"
 else
     check_result "INFO" "Setup-Hinglish" "Available in Setup-Hinglish/hinglish-to-hindi-typing.sh"
@@ -376,7 +380,7 @@ elif [ -x "$GUI_MGR_DIR/.venv/bin/python3" ] && "$GUI_MGR_DIR/.venv/bin/python3"
     check_result "PASS" "Setup-GUI-Manager" "Ready (Isolated .venv with PySide6 Qt6 active, launch via ./manager.sh)"
 elif python3 -c "import PySide6.QtWidgets" 2>/dev/null; then
     check_result "PASS" "Setup-GUI-Manager" "Ready (PySide6 Qt6 active, launch via ./manager.sh)"
-elif [ -f "$GUI_MGR_DIR/setup-manager.py" ]; then
+elif [ -f "$GUI_MGR_DIR/main.py" ]; then
     check_result "INFO" "Setup-GUI-Manager" "Ready (Auto-initializes root .venv on first launch: ./manager.sh)"
 else
     check_result "INFO" "Setup-GUI-Manager" "Available in Setup-GUI-Manager/setup-manager.sh"
@@ -384,12 +388,55 @@ fi
 
 # 16. Setup-Detailed-Conkey
 CONKY_DIR="$SCRIPT_DIR/../Setup-Detailed-Conkey"
+CONKY_DESKTOP="$TARGET_HOME/.config/autostart/conky.desktop"
 if pgrep -x conky >/dev/null 2>&1 || pidof conky >/dev/null 2>&1; then
-    check_result "PASS" "Setup-Detailed-Conkey" "Active & Running (Obsidian Dark Glass System Monitor)"
-elif [ -f "$TARGET_HOME/.config/autostart/conky.desktop" ] || [ -f "$TARGET_HOME/.config/conky/conky.conf" ]; then
+    if [ -f "$CONKY_DESKTOP" ] && grep -qiE '^Hidden=true' "$CONKY_DESKTOP" 2>/dev/null; then
+        check_result "PASS" "Setup-Detailed-Conkey" "Active & Running (Autostart: Manual Only)"
+    else
+        check_result "PASS" "Setup-Detailed-Conkey" "Active & Running (Autostart: Enabled)"
+    fi
+elif [ -f "$CONKY_DESKTOP" ] && ! grep -qiE '^Hidden=true' "$CONKY_DESKTOP" 2>/dev/null; then
     check_result "PASS" "Setup-Detailed-Conkey" "Configured with Autostart (~/.config/conky/conky.conf)"
+elif [ -f "$TARGET_HOME/.config/conky/conky.conf" ]; then
+    check_result "INFO" "Setup-Detailed-Conkey" "Installed in Manual Mode (Autostart disabled)"
 elif [ -x "$CONKY_DIR/Setup-Detailed-Conky.sh" ]; then
     check_result "INFO" "Setup-Detailed-Conkey" "Available in Setup-Detailed-Conkey/Setup-Detailed-Conky.sh"
+fi
+
+# 17. Setup-LowRAM-Boost
+LOWRAM_DIR="$SCRIPT_DIR/../Setup-LowRAM-Boost"
+if command -v earlyoom >/dev/null 2>&1 || grep -qE '/dev/zram[0-9]+' /proc/swaps 2>/dev/null; then
+    check_result "PASS" "Setup-LowRAM-Boost" "Configured (earlyoom & zram low-RAM protection)"
+elif [ -x "$LOWRAM_DIR/setup-lowram-boost.sh" ]; then
+    check_result "INFO" "Setup-LowRAM-Boost" "Available in Setup-LowRAM-Boost/setup-lowram-boost.sh"
+fi
+
+# 18. Setup-Firewall-Sandbox
+FIREWALL_DIR="$SCRIPT_DIR/../Setup-Firewall-Sandbox"
+if command -v ufw >/dev/null 2>&1 || command -v firejail >/dev/null 2>&1; then
+    check_result "PASS" "Setup-Firewall-Sandbox" "Firewall/Sandbox tools installed (ufw/gufw/firejail)"
+elif [ -x "$FIREWALL_DIR/setup-firewall-sandbox.sh" ]; then
+    check_result "INFO" "Setup-Firewall-Sandbox" "Available in Setup-Firewall-Sandbox/setup-firewall-sandbox.sh"
+fi
+
+# 19. Setup-Secrets
+SECRETS_DIR="$SCRIPT_DIR/../Setup-Secrets"
+if command -v keepassxc >/dev/null 2>&1 || [ -d "$TARGET_HOME/.ssh" ]; then
+    if command -v keepassxc >/dev/null 2>&1; then
+        check_result "PASS" "Setup-Secrets" "KeePassXC & SSH vault directory available"
+    else
+        check_result "INFO" "Setup-Secrets" "KeePassXC not installed (cd Setup-Secrets && ./setup-secrets.sh --install)"
+    fi
+elif [ -x "$SECRETS_DIR/setup-secrets.sh" ]; then
+    check_result "INFO" "Setup-Secrets" "Available in Setup-Secrets/setup-secrets.sh"
+fi
+
+# 20. Setup-Capture
+CAPTURE_DIR="$SCRIPT_DIR/../Setup-Capture"
+if command -v flameshot >/dev/null 2>&1 || command -v simplescreenrecorder >/dev/null 2>&1; then
+    check_result "PASS" "Setup-Capture" "Screenshot/Screen Recorder tools installed (Flameshot/SSR)"
+elif [ -x "$CAPTURE_DIR/setup-capture.sh" ]; then
+    check_result "INFO" "Setup-Capture" "Available in Setup-Capture/setup-capture.sh"
 fi
 
 # ---------------------------------------------------------------------------

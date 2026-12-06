@@ -288,7 +288,52 @@ cd Setup-Libre-Chat
 - Zero telemetry (`MEILI_NO_ANALYTICS=true`).
 - Auto-generates cryptographically secure master key.
 
-### 5. Backups & Full Database Portability
+### 6. Unified Tools CLI (`tools/main.py`) & Python Package Structure (`tools/librechat_tools/`)
+
+All Python utilities and `toggle-meilisearch.sh` can also be invoked through a single unified entrypoint [`tools/main.py`](tools/main.py) (existing individual wrapper scripts remain supported for backward compatibility):
+
+```bash
+cd Setup-Libre-Chat
+
+# Show full top-level CLI reference and all subcommands:
+python3 tools/main.py --help
+
+# 1. Folder organization & offline message search:
+python3 tools/main.py folders --list
+python3 tools/main.py folders --search "quantum"
+python3 tools/main.py folders --folder "Work" --match "python|docker" --prefix-title
+
+# 2. ChatGPT / Gemini attached image restoration & MongoDB linking:
+python3 tools/main.py images --status
+python3 tools/main.py images --from-zip ~/Downloads/chatgpt_export.zip
+python3 tools/main.py images --link-db --clean-placeholders
+
+# 3. Google Gemini / Takeout migration:
+python3 tools/main.py gemini -i ~/Downloads/Takeout/ -o conversations_gemini.json -f "Gemini"
+
+# 4. MeiliSearch optional local full-text search (127.0.0.1:7700):
+python3 tools/main.py meilisearch --status
+```
+
+The Python migration and organization utilities in `tools/` share a modular package architecture:
+
+```text
+Setup-Libre-Chat/tools/
+├── main.py                          # Unified CLI entrypoint (`folders`, `images`, `gemini`, `meilisearch`)
+├── gemini-to-librechat.py           # Legacy wrapper -> librechat_tools.cli.gemini_migrator_cli
+├── batch-folder-organizer.py        # Legacy wrapper -> librechat_tools.cli.folder_organizer_cli
+├── fix-chatgpt-images.py            # Legacy wrapper -> librechat_tools.cli.chatgpt_images_cli
+├── toggle-meilisearch.sh            # Optional MeiliSearch container & YAML toggle
+└── librechat_tools/
+    ├── common/                      # datetime_parser.py, paths.py, colors.py
+    ├── parsers/                     # router.py, gemini_json.py, gemini_html.py, ai_studio.py, generic_json.py, markdown_chat.py
+    ├── converters/                  # html_to_md.py, syntax_highlighter.py, table_converter.py, diagram_detector.py
+    ├── media/                       # asset_linker.py, image_encoder.py
+    ├── storage/                     # mongo_client.py, json_exporter.py
+    └── cli/                         # gemini_migrator_cli.py, folder_organizer_cli.py, chatgpt_images_cli.py
+```
+
+### 7. Backups & Full Database Portability
 All local user data, settings, and chat logs are stored inside your canonical data directory:
 ```bash
 ~/.local/share/dev-setups/librechat/mongo_data/

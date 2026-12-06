@@ -179,12 +179,22 @@ Add to `~/.config/openbox/rc.xml` inside `<keyboard>`:
 Run the built-in diagnostic and test suite anytime:
 
 ```bash
-# Check hardware backlights, displays, and tool versions
-./setup-brightness.sh --status
+# Clean diagnostics, autostart control & unit tests
+./setup-brightness.sh --status            # Check displays, backlights & permissions
+./setup-brightness.sh --autostart status  # Show login auto-restore mode (ENABLED/MANUAL)
+./setup-brightness.sh --autostart on      # Enable persistent brightness restore on login
+./setup-brightness.sh --autostart off     # Switch to Manual Start Only (Hidden=true)
+./setup-brightness.sh --test              # Run all 6 static, security, and color-math tests
 
-# Run automated security and unit tests
-./setup-brightness.sh --test
+# Direct Python entrypoint examples
+python3 main.py --gui                     # Launch PySide6 GUI directly
+python3 main.py --list                    # List X11 outputs and kernel backlights
+python3 main.py --set 75 --warmth 40      # Combine software dimming and warmth filter
+python3 main.py --preset night --display eDP-1
 ```
+
+### Direct Launch via `main.py` (Modular Entrypoint)
+Running `./main.py` directly automatically resolves symlinks (`~/.local/bin/brightness-controller`), adds `./src` to `sys.path`, initializes a safe `0700` `XDG_RUNTIME_DIR`, and re-execs into `../.venv/bin/python3` if system Python lacks PySide6.
 
 ### Uninstallation
 
@@ -193,6 +203,42 @@ To cleanly remove launchers and desktop entries:
 ```bash
 ./setup-brightness.sh --uninstall
 ```
+
+---
+
+## Folder Structure
+
+```text
+Setup-Brightness/
+├── main.py                      # Unified GUI/CLI entrypoint & symlink-safe re-export shim
+├── setup-brightness.sh          # Installer, permission fixer (--fix-permissions), tests & --autostart
+├── brightness-controller.desktop# Application menu launcher
+├── brightness-restore.desktop   # XDG autostart desktop entry for login profile restoration
+├── brightness-controller.svg    # Scalable vector icon
+├── README.md                    # Architecture, CLI, keybindings & API documentation
+└── src/                         # Modular controller package
+    ├── __init__.py              # Package re-exports for CLI, GUI, and test suite compatibility
+    ├── config.py                # Safety clamps, NAME_REGEX, PRESETS, ensure_xdg_runtime_dir(), ProfileManager
+    ├── display_manager.py       # DisplayManager (xrandr output discovery, safe gamma/brightness, MX-Tweak sync)
+    ├── hardware.py              # HardwareBacklightManager (/sys/class/backlight & brightnessctl interface)
+    ├── warmth.py                # WarmthEngine (Planckian 3000K-6500K RGB multiplier conversion)
+    ├── cli.py                   # build_parser() & run_cli() headless command handler
+    └── gui.py                   # launch_gui() & BrightnessMainWindow PySide6 desktop GUI + tray applet
+```
+
+---
+
+## Python Architecture, Classes & Functions Reference
+
+| Module | Class / Function | Responsibility |
+|---|---|---|
+| `main.py` | `main()` | Resolves `APP_ROOT`, initializes `XDG_RUNTIME_DIR`, re-exports public symbols (`NAME_REGEX`, `WarmthEngine`, etc.), and dispatches `--gui` vs CLI actions. |
+| `src/config.py` | `ProfileManager.save_profile(data)` / `load_profile()` | Atomically reads/writes `~/.config/brightness-controller/config.json` with `0600` permissions; defines `MIN_SOFTWARE_BRIGHTNESS` (`0.10`), `MAX_SOFTWARE_BRIGHTNESS` (`1.50`), `MIN_HW_BACKLIGHT` (`1`), and `PRESETS`. |
+| `src/display_manager.py` | `DisplayManager.get_connected_displays()`, `apply_display_settings(display, brightness, gamma)` | Discovers X11 outputs via `xrandr --verbose` (with `--current` fallback), validates display names against `NAME_REGEX`, applies clamped `xrandr` brightness/gamma, and mirrors to MX-Tweak. |
+| `src/hardware.py` | `HardwareBacklightManager.get_backlight_devices()`, `is_writable()`, `set_backlight_percent(...)` | Reads `/sys/class/backlight/*`, audits rootless write permissions, and adjusts hardware PWM backlight via `brightnessctl`, direct sysfs, or optional `pkexec`. |
+| `src/warmth.py` | `WarmthEngine.warmth_to_rgb(warmth_pct)` | Maps warmth percentage (`0`–`100%`) to RGB gamma multipliers (`(1.0, 1.0, 1.0)` down to `(1.0, 0.74, 0.42)`). |
+| `src/cli.py` | `build_parser()`, `run_cli(args)` | Parses `--set`, `--inc`, `--dec`, `--hw-set`, `--hw-inc`, `--hw-dec`, `--warmth`, `--preset`, `--display`, `--list`, `--status`, `--restore`, and executes headless updates. |
+| `src/gui.py` | `launch_gui()`, `BrightnessMainWindow` | Builds tabbed monitor sliders, preset bar, permission repair banner, MX/antiX software fallback, and scroll-wheel system tray icon. |
 
 ---
 
