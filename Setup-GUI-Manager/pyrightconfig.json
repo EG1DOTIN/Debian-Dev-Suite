@@ -1,0 +1,12 @@
+{
+  "include": [
+    "main.py",
+    "src"
+  ],
+  "extraPaths": [
+    ".",
+    "/usr/lib/python3/dist-packages"
+  ],
+  "venvPath": "..",
+  "venv": ".venv"
+}

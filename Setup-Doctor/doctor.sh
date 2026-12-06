@@ -337,7 +337,7 @@ fi
 # 11. Setup-Hinglish
 if [ -f "/usr/share/m17n/hi-itrans.mim" ] && command -v ibus >/dev/null 2>&1; then
     check_result "PASS" "Setup-Hinglish" "Active (IBus + GNU m17n table + Easy Hindi Typing localhost app)"
-elif [ -x "$TARGET_HOME/.local/bin/hinglish-launch" ] || [ -x "$TARGET_HOME/.local/bin/easy-hindi-typing" ] || [ -f "$TARGET_HOME/.local/share/dev-setups/easy-hindi-typing/server.py" ]; then
+elif [ -x "$TARGET_HOME/.local/bin/hinglish-launch" ] || [ -x "$TARGET_HOME/.local/bin/easy-hindi-typing" ] || [ -f "$TARGET_HOME/.local/share/dev-setups/easy-hindi-typing/main.py" ] || [ -f "$TARGET_HOME/.local/share/dev-setups/easy-hindi-typing/server.py" ]; then
     check_result "PASS" "Setup-Hinglish" "Configured (Easy Hindi Typing localhost app + dedicated launchers)"
 else
     check_result "INFO" "Setup-Hinglish" "Available in Setup-Hinglish/hinglish-to-hindi-typing.sh"
@@ -380,7 +380,7 @@ elif [ -x "$GUI_MGR_DIR/.venv/bin/python3" ] && "$GUI_MGR_DIR/.venv/bin/python3"
     check_result "PASS" "Setup-GUI-Manager" "Ready (Isolated .venv with PySide6 Qt6 active, launch via ./manager.sh)"
 elif python3 -c "import PySide6.QtWidgets" 2>/dev/null; then
     check_result "PASS" "Setup-GUI-Manager" "Ready (PySide6 Qt6 active, launch via ./manager.sh)"
-elif [ -f "$GUI_MGR_DIR/setup-manager.py" ]; then
+elif [ -f "$GUI_MGR_DIR/main.py" ]; then
     check_result "INFO" "Setup-GUI-Manager" "Ready (Auto-initializes root .venv on first launch: ./manager.sh)"
 else
     check_result "INFO" "Setup-GUI-Manager" "Available in Setup-GUI-Manager/setup-manager.sh"

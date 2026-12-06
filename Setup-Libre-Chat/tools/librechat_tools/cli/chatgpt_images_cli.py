@@ -3,9 +3,10 @@ CLI interface for ChatGPT Image Restorer & Linker.
 Part of the Debian Dev Suite.
 """
 
-import os
-import json
 import argparse
+import json
+import os
+import sys
 from pathlib import Path
 
 from ..common.colors import (

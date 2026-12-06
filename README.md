@@ -121,8 +121,9 @@ Debian-Dev-Suite/
 ├── README.md                                # Master repository documentation & audit table
 │
 ├── Setup-GUI-Manager/                       # Master visual control center & setup orchestrator
-│   ├── README.md                            # Comprehensive GUI guide, live console & CLI documentation
-│   ├── setup-manager.py                     # Native PySide6 (Qt6) GUI application with live terminal
+│   ├── README.md                            # Comprehensive GUI guide, Python module reference & CLI docs
+│   ├── main.py                              # Native PySide6 (Qt6) entrypoint (--version, --help)
+│   ├── src/                                 # Modular PySide6 components (constants, ansi, inspector, detector, catalog, autostart, widgets, dialogs, main_window)
 │   ├── setup-manager.sh                     # Modular lifecycle manager (--install, --status, --uninstall)
 │   ├── debian-dev-manager.desktop           # System application menu entry
 │   └── debian-dev-suite.svg                 # Scalable vector application icon
@@ -188,14 +189,18 @@ Debian-Dev-Suite/
 │
 ├── Setup-Hinglish/                          # 100% offline Hinglish-to-Hindi phonetic typing
 │   ├── README.md                            # Complete phonetic cheatsheet, app launchers & isolation guide
+│   ├── main.py                              # Loopback Easy Hindi Typing HTTP server entrypoint
+│   ├── src/                                 # Modular HTTP handler, network probe & server lifecycle package
 │   ├── hinglish-to-hindi-typing.sh          # Automated installer with zero VS Code shortcut conflict
 │   ├── easy-hindi-typing.sh                 # Standalone 100% offline localhost app launcher (EasyHindiTyping)
-│   └── easy-hindi-typing/                   # Localhost web app (HTML5, Vanilla CSS, JS phonetic engine, 127.0.0.1:8765)
+│   ├── test_suite.sh                        # 26 automated bash, Python, CSP & phonetic regression tests
+│   └── easy-hindi-typing/                   # Static offline web assets (HTML5, Vanilla CSS, JS phonetic engine, 127.0.0.1:8765)
 │
 ├── Setup-Brightness/                        # Standalone GUI brightness & night light controller
 │   ├── README.md                            # Architecture, shortcuts, presets & security audit guide
 │   ├── setup-brightness.sh                  # Turnkey installer, diagnostic status & unit test runner
-│   ├── brightness-controller.py             # Standalone PySide6 (Qt6) GUI & CLI controller engine
+│   ├── main.py                              # Standalone PySide6 (Qt6) GUI & CLI controller entrypoint
+│   ├── src/                                 # Modular package (config, display_manager, hardware, warmth, cli, gui)
 │   ├── brightness-controller.desktop        # Desktop application menu launcher
 │   ├── brightness-restore.desktop           # XDG autostart hook for persistent session restore
 │   └── brightness-controller.svg            # Scalable vector application icon
@@ -209,7 +214,13 @@ Debian-Dev-Suite/
 │   ├── setup-librechat.sh                   # Turnkey manager (Docker/Native, start/stop/status/logs)
 │   ├── docker-compose.yml                   # Hardened localhost-only Docker Compose stack
 │   ├── librechat.yaml                       # Pre-configured endpoints for local llama.cpp (127.0.0.1:8080)
-│   └── .env.example                         # Sanitized configuration template for 256-bit secrets
+│   ├── .env.example                         # Sanitized configuration template for 256-bit secrets
+│   └── tools/                               # Unified migration, folder, image & search CLI suite
+│       ├── main.py                          # Unified CLI entrypoint (`folders`, `images`, `gemini`, `meilisearch`)
+│       ├── batch-folder-organizer.py        # Legacy wrapper -> librechat_tools.cli.folder_organizer_cli
+│       ├── fix-chatgpt-images.py            # Legacy wrapper -> librechat_tools.cli.chatgpt_images_cli
+│       ├── gemini-to-librechat.py           # Legacy wrapper -> librechat_tools.cli.gemini_migrator_cli
+│       └── librechat_tools/                 # Modular Python package (common, parsers, converters, media, storage, cli)
 │
 ├── Setup-Detailed-Conkey/                   # Obsidian dark-glass desktop system monitor
 │   ├── README.md                            # Comprehensive sensor, RAM & power architecture guide

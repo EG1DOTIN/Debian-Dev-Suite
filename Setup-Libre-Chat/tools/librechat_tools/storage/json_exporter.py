@@ -29,7 +29,7 @@ def to_chatgpt_format(conversations: List[Dict[str, Any]], folder_prefix: Option
             continue
 
         root_id = str(uuid.uuid4())
-        mapping = {
+        mapping: Dict[str, Any] = {
             root_id: {
                 "id": root_id,
                 "message": None,

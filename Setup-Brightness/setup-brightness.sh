@@ -26,7 +26,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-APP_PY="$SCRIPT_DIR/brightness-controller.py"
+APP_PY="$SCRIPT_DIR/main.py"
 ICON_SVG="$SCRIPT_DIR/brightness-controller.svg"
 DESKTOP_SRC="$SCRIPT_DIR/brightness-controller.desktop"
 AUTOSTART_SRC="$SCRIPT_DIR/brightness-restore.desktop"
@@ -264,7 +264,7 @@ run_tests() {
 
     # Test 1: Python Syntax and AST compilation
     echo -n "  [Test 1/6] Python AST compilation & static syntax check... "
-    if python3 -m py_compile "$APP_PY" 2>/dev/null; then
+    if python3 -m py_compile "$APP_PY" "$SCRIPT_DIR"/src/*.py 2>/dev/null; then
         echo -e "${GREEN}PASSED${RESET}"
         TESTS_PASSED=$((TESTS_PASSED + 1))
     else
@@ -273,7 +273,7 @@ run_tests() {
 
     # Test 2: Zero Telemetry & Network Socket Isolation
     echo -n "  [Test 2/6] Security Audit: Verifying 0 network telemetry calls... "
-    if grep -E -i "import (socket|urllib|requests|http)|from (socket|urllib|requests|http)|socket\.socket\(" "$APP_PY" >/dev/null; then
+    if grep -E -i "import (socket|urllib|requests|http)|from (socket|urllib|requests|http)|socket\.socket\(" "$APP_PY" "$SCRIPT_DIR"/src/*.py >/dev/null; then
         echo -e "${RED}FAILED (Network module imports detected)${RESET}"
     else
         echo -e "${GREEN}PASSED (Zero network code detected)${RESET}"
@@ -478,8 +478,8 @@ install_suite() {
     print_section "Step 3: Deploying Executable Launchers"
 
     # Local workspace convenience symlinks (use relative target for repository portability)
-    (cd "$SCRIPT_DIR" && ln -sf "brightness-controller.py" "brightness-controller" 2>/dev/null) || true
-    (cd "$SCRIPT_DIR" && ln -sf "brightness-controller.py" "brightness-control" 2>/dev/null) || true
+    (cd "$SCRIPT_DIR" && ln -sf "main.py" "brightness-controller" 2>/dev/null) || true
+    (cd "$SCRIPT_DIR" && ln -sf "main.py" "brightness-control" 2>/dev/null) || true
 
     if mkdir -p "$TARGET_HOME/.local/bin" 2>/dev/null; then
         ln -sf "$APP_PY" "$USER_BIN" 2>/dev/null || true

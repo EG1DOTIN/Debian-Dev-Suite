@@ -1,7 +1,6 @@
 {
   "include": [
-    "Setup-Libre-Chat/tools",
-    "Setup-GUI-Manager"
+    "Setup-Libre-Chat/tools"
   ],
   "extraPaths": [
     "Setup-Libre-Chat/tools",

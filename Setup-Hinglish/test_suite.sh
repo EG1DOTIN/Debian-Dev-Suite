@@ -43,8 +43,9 @@ run_test "hinglish-to-hindi-typing.sh --test (no unbound vars)" "${SCRIPT_DIR}/h
 run_test "easy-hindi-typing.sh --help execution" "${SCRIPT_DIR}/easy-hindi-typing.sh --help"
 
 
-# 2. Python Server Syntax Check
-run_test "server.py syntax (python3 -m py_compile)" "python3 -m py_compile ${APP_DIR}/server.py"
+# 2. Python Server Syntax & Entrypoint Checks
+run_test "main.py + src/*.py syntax (python3 -m py_compile)" "python3 -m py_compile ${SCRIPT_DIR}/main.py ${SCRIPT_DIR}/src/*.py"
+run_test "main.py --help CLI entrypoint" "python3 ${SCRIPT_DIR}/main.py --help"
 
 # 3. Privacy & Offline Integrity (No external CDN scripts or stylesheet links)
 run_test "Zero external CDN references in index.html" "! grep -E 'https?://' ${APP_DIR}/index.html"

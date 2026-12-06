@@ -309,8 +309,8 @@ do_uninstall() {
 
 do_launch() {
     ensure_venv
-    chmod +x "${SCRIPT_DIR}/setup-manager.py"
-    exec "$VENV_PYTHON" "${SCRIPT_DIR}/setup-manager.py" "$@"
+    chmod +x "${SCRIPT_DIR}/main.py"
+    exec "$VENV_PYTHON" "${SCRIPT_DIR}/main.py" "$@"
 }
 
 case "${1:-}" in

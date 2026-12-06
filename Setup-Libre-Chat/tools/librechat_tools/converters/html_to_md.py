@@ -27,7 +27,7 @@ def html_to_markdown(
     """
     if not html_text:
         return ""
-    s = str(html_text)
+    s = html_text
 
     # Late import to prevent circular dependency
     from ..media.image_encoder import file_to_data_uri

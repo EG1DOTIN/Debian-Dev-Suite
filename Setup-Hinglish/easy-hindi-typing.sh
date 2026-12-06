@@ -15,12 +15,16 @@ TARGET_USER="${TARGET_USER:-${USER:-$(id -un)}}"
 TARGET_HOME="$(getent passwd "$TARGET_USER" 2>/dev/null | cut -d: -f6 || echo "${HOME:-/home/$TARGET_USER}")"
 CANONICAL_APP_DIR="$TARGET_HOME/.local/share/dev-setups/easy-hindi-typing"
 
-if [[ -d "$CANONICAL_APP_DIR" && -f "$CANONICAL_APP_DIR/server.py" ]]; then
+if [[ -d "$CANONICAL_APP_DIR" && -f "$CANONICAL_APP_DIR/main.py" ]]; then
     APP_DIR="$CANONICAL_APP_DIR"
+    SERVER_PY="${CANONICAL_APP_DIR}/main.py"
+elif [[ -d "$CANONICAL_APP_DIR" && -f "$CANONICAL_APP_DIR/server.py" ]]; then
+    APP_DIR="$CANONICAL_APP_DIR"
+    SERVER_PY="${CANONICAL_APP_DIR}/server.py"
 else
     APP_DIR="${SCRIPT_DIR}/easy-hindi-typing"
+    SERVER_PY="${SCRIPT_DIR}/main.py"
 fi
-SERVER_PY="${APP_DIR}/server.py"
 RUN_UID="${EUID:-$(id -u)}"
 PID_FILE="/tmp/easy_hindi_typing_${RUN_UID}.pid"
 LOG_FILE="/tmp/easy_hindi_typing_${RUN_UID}.log"
@@ -86,7 +90,7 @@ start_server() {
     fi
 
     log_info "Starting Easy Hindi Typing localhost server on 127.0.0.1:${PORT}..."
-    nohup python3 "${SERVER_PY}" --port "${PORT}" --no-browser > "${LOG_FILE}" 2>&1 &
+    nohup python3 "${SERVER_PY}" --port "${PORT}" --web-dir "${APP_DIR}" --no-browser > "${LOG_FILE}" 2>&1 &
     local server_pid=$!
     disown "${server_pid}" 2>/dev/null || true
     echo "${server_pid}" > "${PID_FILE}"
@@ -118,7 +122,7 @@ stop_server() {
 
     # Try killing by port/process match if needed
     local found_pids
-    found_pids=$(pgrep -f "easy-hindi-typing.*server.py" 2>/dev/null || true)
+    found_pids=$(pgrep -f "easy-hindi-typing.*(server|main)\.py|Setup-Hinglish/main\.py" 2>/dev/null || true)
     if [ -n "${found_pids}" ]; then
         kill ${found_pids} 2>/dev/null || true
         stopped=true
@@ -159,9 +163,15 @@ install_desktop_entry() {
     if [ -d "${src_app_dir}" ] && [ "${src_app_dir}" != "${CANONICAL_APP_DIR}" ]; then
         cp -rf "${src_app_dir}/"* "${CANONICAL_APP_DIR}/"
     fi
+    if [ -f "${SCRIPT_DIR}/main.py" ] && [ "${SCRIPT_DIR}" != "${CANONICAL_APP_DIR}" ]; then
+        cp -f "${SCRIPT_DIR}/main.py" "${CANONICAL_APP_DIR}/main.py"
+        mkdir -p "${CANONICAL_APP_DIR}/src"
+        [ -d "${SCRIPT_DIR}/src" ] && cp -rf "${SCRIPT_DIR}/src/"* "${CANONICAL_APP_DIR}/src/"
+    fi
     if [ "${SCRIPT_DIR}" != "${CANONICAL_APP_DIR}" ] && [ -f "${SCRIPT_DIR}/easy-hindi-typing.sh" ]; then
         cp -f "${SCRIPT_DIR}/easy-hindi-typing.sh" "${CANONICAL_APP_DIR}/easy-hindi-typing.sh"
     fi
+    [ -f "${CANONICAL_APP_DIR}/main.py" ] && chmod +x "${CANONICAL_APP_DIR}/main.py"
     [ -f "${CANONICAL_APP_DIR}/easy-hindi-typing.sh" ] && chmod +x "${CANONICAL_APP_DIR}/easy-hindi-typing.sh"
 
     # Install binary symlink
@@ -226,7 +236,7 @@ case "${1:-start}" in
         start_server
         ;;
     foreground|run)
-        python3 "${SERVER_PY}" --port "${PORT}"
+        python3 "${SERVER_PY}" --port "${PORT}" --web-dir "${APP_DIR}"
         ;;
     stop)
         stop_server
