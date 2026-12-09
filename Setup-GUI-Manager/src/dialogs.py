@@ -50,6 +50,7 @@ from .constants import (
     STATUS_PARTIAL,
     STATUS_STOPPED,
     ModernStyleSheet,
+    build_badge_stylesheet,
 )
 from .widgets import ModuleCardWidget
 
@@ -59,38 +60,33 @@ class ModuleDetailsDialog(QDialog):
 
     action_requested = Signal(str, str)  # (module_id, action)
 
-    def __init__(self, module: Dict[str, Any], status: str, status_text: str, parent=None):
+    def __init__(self, module: Dict[str, Any], status: str, status_text: str, parent=None, zoom_scale: float = 1.0):
         super().__init__(parent)
         self.module = module
         self.status = status
         self.status_text = status_text
+        self._zoom_scale = max(1.0, zoom_scale)
         self.setWindowTitle(f"Module Details — {module['title']}")
-        self.resize(780, 620)
+        self.resize(round(780 * self._zoom_scale), round(620 * self._zoom_scale))
         self.setMinimumSize(700, 520)
-        self.setStyleSheet(ModernStyleSheet.MAIN_STYLE)
+        self.setStyleSheet(ModernStyleSheet.build_style(self._zoom_scale))
         self.setup_ui()
 
     def setup_ui(self) -> None:
         """Construct the 4-tab modal layout (Overview, CLI, Third-Party, README)."""
+        s = self._zoom_scale
         root_layout = QVBoxLayout(self)
-        root_layout.setContentsMargins(22, 20, 22, 20)
-        root_layout.setSpacing(14)
+        root_layout.setContentsMargins(round(22 * s), round(20 * s), round(22 * s), round(20 * s))
+        root_layout.setSpacing(round(14 * s))
 
         header = QHBoxLayout()
-        header.setSpacing(14)
-        badge_code, badge_color = MODULE_BADGES.get(self.module["id"], ("APP", "#0284c7"))
+        header.setSpacing(round(14 * s))
+        badge_code, badge_color = MODULE_BADGES.get(self.module["id"], ("APP", "#38bdf8"))
         badge_lbl = QLabel(badge_code)
         badge_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        badge_lbl.setFixedSize(48, 48)
-        badge_lbl.setStyleSheet(f"""
-            background-color: {badge_color}22;
-            color: {badge_color};
-            border: 2px solid {badge_color}77;
-            border-radius: 10px;
-            font-size: 15px;
-            font-weight: 900;
-            font-family: 'JetBrains Mono', 'DejaVu Sans Mono', monospace;
-        """)
+        badge_px = round(50 * s)
+        badge_lbl.setFixedSize(badge_px, badge_px)
+        badge_lbl.setStyleSheet(build_badge_stylesheet(badge_color, badge_code, scale=s, radius=11, border_px=2.0))
         header.addWidget(badge_lbl)
 
         title_col = QVBoxLayout()
@@ -339,10 +335,11 @@ class ModuleDetailsDialog(QDialog):
 class SettingsDialog(QDialog):
     """Per-app Default Autostart vs Manual Start preferences dialog."""
 
-    def __init__(self, module_cards: Dict[str, ModuleCardWidget], parent=None):
+    def __init__(self, module_cards: Dict[str, ModuleCardWidget], parent=None, zoom_scale: float = 1.0):
         super().__init__(parent)
+        self._zoom_scale = max(1.0, zoom_scale)
         self.setWindowTitle("Suite Startup Settings — Auto-Start vs Manual")
-        self.resize(760, 620)
+        self.resize(round(760 * self._zoom_scale), round(620 * self._zoom_scale))
         self.setModal(True)
         self.module_cards = module_cards
         self._controls: Dict[str, Tuple[Dict[str, Any], QComboBox, str]] = {}

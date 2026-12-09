@@ -25,6 +25,7 @@ By switching the kernel to true **S3 Suspend-to-RAM (`deep`)**, the operating sy
 - **Automated Deployment:** Installs and configures `tlp` and `tlp-rdw` from official distribution repositories.
 - **Dynamic Optimization:** Manages CPU governor frequencies, Intel/AMD energy performance policies, PCIe Active State Power Management (ASPM), SATA link power management, and USB autosuspend.
 - **100% Offline & 0 Telemetry:** TLP is fully open-source (GPL-3.0), contains zero analytics, makes zero external network requests, and runs entirely locally.
+- **Companion Battery Sound Alerts:** Pair TLP power optimization with [Setup-Battery-Monitor](../Setup-Battery-Monitor/README.md) for customizable Low (`20–25%`) and Critical (`10%`) acoustic alarms & `notify-send` alerts.
 
 ### 3. Dual Init System Architecture (systemd & SysVinit / MX Linux)
 - **systemd Support:** Deploys a clean drop-in configuration to `/etc/systemd/sleep.conf.d/10-deep-sleep.conf` (avoiding destructive edits to default package configuration files).
