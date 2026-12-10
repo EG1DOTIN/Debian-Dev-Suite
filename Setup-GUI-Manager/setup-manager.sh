@@ -513,6 +513,14 @@ do_update() {
         install_desktop_icon
     fi
 
+    # Restart active user-space battery monitor daemon so code updates take effect immediately
+    if pgrep -f "Setup-Battery-Monitor/main\.py.*--daemon|battery-monitor --daemon" >/dev/null 2>&1; then
+        if [ -x "${REPO_ROOT}/Setup-Battery-Monitor/setup-battery-monitor.sh" ]; then
+            run_as_target_user "${REPO_ROOT}/Setup-Battery-Monitor/setup-battery-monitor.sh" --restart >/dev/null 2>&1 || true
+            log_ok "Battery Monitor" "Restarted background daemon with updated suite code."
+        fi
+    fi
+
     echo
     log_ok "Suite Updated" "Updated cleanly from v${SUITE_VERSION} -> v${new_ver} (${behind} commit(s) applied)."
     log_info "Note" "Re-open Debian Dev Suite Manager if UI Python files changed to load the latest interface."
