@@ -15,7 +15,7 @@ SOUNDS_DIR = CONFIG_DIR / "sounds"
 
 
 def ensure_xdg_runtime_dir() -> None:
-    """Guarantee a valid 0700 XDG_RUNTIME_DIR on minimal SysVinit/antiX sessions."""
+    """Guarantee XDG_RUNTIME_DIR (0700) and fallback X11 display vars for early-boot user daemons."""
     if "XDG_RUNTIME_DIR" not in os.environ or not os.path.exists(os.environ["XDG_RUNTIME_DIR"]):
         temp_runtime = f"/tmp/runtime-{os.getuid()}"
         try:
@@ -23,6 +23,13 @@ def ensure_xdg_runtime_dir() -> None:
             os.environ["XDG_RUNTIME_DIR"] = temp_runtime
         except Exception:
             pass
+    if "DISPLAY" not in os.environ and "WAYLAND_DISPLAY" not in os.environ:
+        if os.path.exists("/tmp/.X11-unix/X0"):
+            os.environ["DISPLAY"] = ":0"
+    if "XAUTHORITY" not in os.environ:
+        xauth = Path.home() / ".Xauthority"
+        if xauth.is_file():
+            os.environ["XAUTHORITY"] = str(xauth)
 
 
 @dataclass

@@ -121,7 +121,7 @@ is_daemon_running() {
             return 0
         fi
     fi
-    if pgrep -f "Setup-Battery-Monitor/main\.py.*--daemon|battery-monitor --daemon" >/dev/null 2>&1; then
+    if pgrep -f "^([^ ]*/)?python3 .*Setup-Battery-Monitor/main\.py.*--daemon|^([^ ]*/)?python3 .*battery-monitor --daemon" >/dev/null 2>&1; then
         return 0
     fi
     return 1
@@ -165,6 +165,7 @@ After=graphical-session.target
 [Service]
 Type=simple
 ExecStart=/usr/bin/env python3 ${APP_PY} --daemon
+PassEnvironment=DISPLAY WAYLAND_DISPLAY XAUTHORITY PULSE_SERVER XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
 Restart=on-failure
 RestartSec=10
 
@@ -242,7 +243,7 @@ stop_daemon() {
         fi
         rm -f "$PID_FILE"
     fi
-    pkill -f "Setup-Battery-Monitor/main\.py.*--daemon|battery-monitor --daemon" >/dev/null 2>&1 || true
+    pkill -f "^([^ ]*/)?python3 .*Setup-Battery-Monitor/main\.py.*--daemon|^([^ ]*/)?python3 .*battery-monitor --daemon" >/dev/null 2>&1 || true
     log_info "Battery Monitor" "Stopped"
 }
 
@@ -383,6 +384,8 @@ EOF
     fi
     command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DESKTOP_DIR" >/dev/null 2>&1 || true
 
+    stop_daemon
+    sleep 0.3
     start_daemon
     log_ok "Installation" "Battery Low & Critical Alert Monitor installed and active!"
 }
