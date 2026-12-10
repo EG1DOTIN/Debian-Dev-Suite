@@ -47,6 +47,7 @@ from .constants import (
     COLOR_RED,
     COLOR_TEXT,
     COLOR_YELLOW,
+    GUI_PREFS_FILE,
     REPO_ROOT,
     SCRIPT_DIR,
     STATUS_INSTALLED,
@@ -58,6 +59,9 @@ from .constants import (
     ZOOM_MIN,
     ZOOM_STEP,
     ModernStyleSheet,
+    load_gui_prefs,
+    load_suite_version,
+    save_gui_prefs,
 )
 from .dialogs import ModuleDetailsDialog, SettingsDialog
 from .module_detector import StatusAuditWorker
@@ -69,8 +73,11 @@ from .widgets import ModuleCardWidget
 class MainWindow(QMainWindow):
     """Master control center window hosting module grid and live terminal console."""
 
-    def __init__(self):
+    def __init__(self, prefs_path: Optional[Path] = None):
         super().__init__()
+        self._prefs_path = prefs_path or GUI_PREFS_FILE
+        saved_prefs = load_gui_prefs(self._prefs_path)
+
         self.setWindowTitle(f"Debian Dev Suite Manager ({SUITE_VERSION})")
         self._base_width = 1240
         self._base_height = 840
@@ -86,13 +93,14 @@ class MainWindow(QMainWindow):
         self._closing = False
         self.auto_scroll_enabled = True
         self.splitter: Optional[QSplitter] = None
-        self.console_visible = True
-        self.console_collapsed = False
-        self.console_expanded = False
-        self.compact_console_size = 190
-        self.last_console_size = 190
+        self.console_visible: bool = bool(saved_prefs["console_visible"])
+        self.console_collapsed = not self.console_visible
+        self.console_expanded: bool = bool(saved_prefs["console_expanded"])
+        self.compact_console_size: int = int(saved_prefs["compact_console_size"])
+        self.last_console_size: int = self.compact_console_size
+        self._saved_maximized: bool = bool(saved_prefs["is_maximized"])
         self._current_col_count = 2
-        self.zoom_scale = ZOOM_MIN
+        self.zoom_scale: float = float(saved_prefs["zoom_scale"])
 
         self.module_cards: Dict[str, ModuleCardWidget] = {}
         self.current_filter_category = "All"
@@ -109,6 +117,8 @@ class MainWindow(QMainWindow):
         self.setup_ui()
         self.setup_shortcuts()
         self.apply_styles()
+        if self._saved_maximized:
+            self.setWindowState(self.windowState() | Qt.WindowState.WindowMaximized)
 
         QTimer.singleShot(100, self.start_sysinfo_scan)
         QTimer.singleShot(200, self.refresh_all_statuses)
@@ -179,6 +189,13 @@ class MainWindow(QMainWindow):
         self.btn_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_refresh.clicked.connect(self.refresh_all_statuses)
         top_row.addWidget(self.btn_refresh)
+
+        self.btn_update = QPushButton("⬆ Update")
+        self.btn_update.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_update.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_update.setToolTip("1-Click Pull Latest Debian Dev Suite Updates (Fast-Forward Git Pull)")
+        self.btn_update.clicked.connect(self.run_suite_update)
+        top_row.addWidget(self.btn_update)
 
         self.btn_settings = QPushButton("⚙ Settings")
         self.btn_settings.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -396,7 +413,13 @@ class MainWindow(QMainWindow):
         self.splitter.addWidget(self.console_widget)
         self.splitter.setStretchFactor(0, 3)
         self.splitter.setStretchFactor(1, 1)
-        self.splitter.setSizes([610, self.compact_console_size])
+        if self.console_expanded:
+            self.splitter.setSizes([320, 440])
+            self.btn_toggle_console.setText("⤡ Collapse")
+        else:
+            self.splitter.setSizes([610, self.compact_console_size])
+            self.btn_toggle_console.setText("⤢ Expand")
+        self.console_widget.setVisible(self.console_visible)
         self.main_layout.addWidget(self.splitter)
 
         for btn in self.findChildren(QPushButton):
@@ -460,6 +483,20 @@ class MainWindow(QMainWindow):
             QPushButton:disabled {{ color: #475569; border-color: #1e293b; background-color: rgba(255, 255, 255, 0.02); }}
         """
         self.btn_refresh.setStyleSheet(base_top_btn)
+        self.btn_update.setStyleSheet(f"""
+            QPushButton {{
+                background-color: rgba(16, 185, 129, 0.14);
+                color: {COLOR_GREEN};
+                font-size: {f_top}px;
+                font-weight: 600;
+                padding: {pv_top}px {ph_top}px;
+                border: 1px solid rgba(16, 185, 129, 0.42);
+                border-radius: 6px;
+                outline: none;
+            }}
+            QPushButton:hover {{ background-color: rgba(16, 185, 129, 0.25); color: #ffffff; border-color: {COLOR_GREEN}; }}
+            QPushButton:pressed {{ background-color: rgba(16, 185, 129, 0.32); }}
+        """)
         self.btn_settings.setStyleSheet(base_top_btn)
         zoom_btn_style = f"""
             QPushButton {{
@@ -613,7 +650,21 @@ class MainWindow(QMainWindow):
             central.update()
         self.scroll_area.viewport().update()
         self.update()
+        self._save_prefs()
         QTimer.singleShot(0, self._post_zoom_reflow)
+
+    def _save_prefs(self) -> None:
+        """Persist zoom level, console layout, and window maximize preference."""
+        save_gui_prefs(
+            {
+                "zoom_scale": self.zoom_scale,
+                "console_visible": self.console_visible,
+                "console_expanded": self.console_expanded,
+                "compact_console_size": self.compact_console_size,
+                "is_maximized": self.isMaximized(),
+            },
+            self._prefs_path,
+        )
 
     def _post_zoom_reflow(self) -> None:
         if not self._closing:
@@ -675,6 +726,7 @@ class MainWindow(QMainWindow):
                 target = round(total * 0.60) if self.console_expanded else max(170, self.compact_console_size)
                 self.splitter.setSizes([max(220, total - target), target])
         self._update_top_console_btn_style()
+        self._save_prefs()
 
     def toggle_console_expand(self) -> None:
         """Expand or collapse the bottom terminal vertically without moving it from the bottom."""
@@ -700,6 +752,7 @@ class MainWindow(QMainWindow):
             self.console_expanded = False
             self.btn_toggle_console.setText("⤢ Expand")
         self.console_collapsed = False
+        self._save_prefs()
 
     def toggle_console(self) -> None:
         """Backward-compatible alias toggling bottom terminal visibility."""
@@ -977,7 +1030,12 @@ class MainWindow(QMainWindow):
             self.execution_status_lbl.setStyleSheet(f"color: {COLOR_RED}; font-weight: bold; background: transparent;")
             self.append_console_html(f"<br><b style='color:{COLOR_RED}'>[ERROR] Process exited with status code {exit_code}</b><br>")
 
-        if self.active_module_id:
+        if self.active_module_id == "__suite_update__":
+            new_ver = load_suite_version()
+            self.setWindowTitle(f"Debian Dev Suite Manager ({new_ver})")
+            self.app_title_lbl.setText(f"Debian Dev Suite Manager ({new_ver})")
+            self.refresh_all_statuses()
+        elif self.active_module_id:
             self.refresh_single_status(self.active_module_id)
         else:
             self.refresh_all_statuses()
@@ -1171,6 +1229,24 @@ class MainWindow(QMainWindow):
         self.ensure_console_expanded()
         self.execute_shell_command(["bash", str(doctor_script)], REPO_ROOT)
 
+    def run_suite_update(self) -> None:
+        """Pull latest Debian Dev Suite updates cleanly (git pull --ff-only) into embedded console."""
+        reply = QMessageBox.question(
+            self,
+            "Check & Update Debian Dev Suite",
+            "Fetch and fast-forward pull the latest updates for Debian Dev Suite from git?\n\n"
+            "• Runs cleanly via setup-manager.sh --update\n"
+            "• Preserves your local settings and uncommitted notes/configs\n"
+            "• Syncs .venv dependencies and desktop shortcuts automatically",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Yes,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        manager_script = SCRIPT_DIR / "setup-manager.sh"
+        self.ensure_console_expanded()
+        self.execute_shell_command(["bash", str(manager_script), "--update"], REPO_ROOT, "__suite_update__")
+
     def show_module_info_dialog(self, module: Dict[str, Any]) -> None:
         card = self.module_cards.get(module["id"])
         status = card.status if card else STATUS_UNKNOWN
@@ -1237,8 +1313,13 @@ class MainWindow(QMainWindow):
             pass
 
     def closeEvent(self, event) -> None:
-        """Cleanly terminate background threads and active QProcess before window close."""
+        """Cleanly persist UI preferences and terminate active background threads/QProcess."""
         self._closing = True
+        if self.splitter and self.console_visible and not self.console_expanded:
+            sizes = self.splitter.sizes()
+            if len(sizes) == 2 and sizes[1] >= 120:
+                self.compact_console_size = sizes[1]
+        self._save_prefs()
         self._stop_worker(self._audit_worker, request_interrupt=True)
         self._audit_worker = None
         self._stop_worker(self._sysinfo_worker, request_interrupt=False)

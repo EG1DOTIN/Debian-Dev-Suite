@@ -20,8 +20,23 @@ Launch the modern graphical control center to visually inspect all components, t
 ![Debian Dev Suite Master GUI Manager](Setup-GUI-Manager/gui-manager-preview.png)
 
 ```bash
-./manager.sh
+./manager.sh                        # Launch GUI Control Center (remembers zoom & terminal layout)
+./manager.sh --desktop-icon         # Create clickable Desktop launch icon (~/Desktop)
+./manager.sh --install              # Rootless install (app menu, Desktop icon & ~/.local/bin)
+sudo ./manager.sh --install         # System-wide install (/usr/share + /usr/local/bin + Desktop)
+./manager.sh --status               # Non-root dependency & desktop shortcut health check
+./manager.sh --remove-desktop-icon  # Remove only the ~/Desktop shortcut icon
+./manager.sh --uninstall            # Remove user-space shortcuts, Desktop icon & wrapper
+sudo ./manager.sh --uninstall       # Also remove system-wide shortcuts & /usr/local/bin command
 ```
+
+### 🔄 How to Update Debian Dev Suite
+Debian Dev Suite enforces zero background telemetry—updates run strictly on demand when you trigger them:
+```bash
+./manager.sh --check-update   # Preview new upstream commits without modifying local files
+./manager.sh --update         # Fast-forward pull latest suite modules, sync .venv & shortcuts
+```
+Or click the **`⬆ Update`** button directly inside the **GUI Manager** header. See [Setup-GUI-Manager/README.md](Setup-GUI-Manager/README.md#how-to-update-debian-dev-suite) for full details on safe SSH/HTTPS fallback and local branch handling.
 
 ### 🩺 System Doctor (CLI Health Audit)
 Instantly audit your system's hardware, CPU vector instructions, RAM, GPU drivers, CMOS clock integrity, and installed suite modules:
@@ -278,7 +293,8 @@ A modern, high-performance native desktop GUI control center for Debian and MX L
 - **Category & Status Filter Pills**: Filter instantly by category, keyword search, and runtime status pills (**All**, **Installed**, **Running**, **Ready**, **Stopped**, **Partial**, **Available**).
 - **UI Scaling (100% – 160%)**: Increase or decrease overall interface scale (**+** / **100%** / **−** or `Ctrl++` / `Ctrl+-` / `Ctrl+0`) with baseline `100%` locked as the minimum size.
 - **Hideable & Expandable Bottom Terminal**: Toggle bottom console visibility (`Hide / Show Terminal`) or expand/collapse its bottom pane height (`⤢ Expand / ⤡ Collapse`) while streaming ANSI output line-by-line.
-- **Per-App Startup Settings (`⚙ Settings`)**: Configure 12 individual services and desktop utilities as **Auto-Start on Boot/Login** or **Manual Start Only**.
+- **Per-App Startup Settings (`⚙ Settings`) & Desktop Icon**: Configure 12 individual services/utilities as **Auto-Start** or **Manual**, and create/remove a clickable **`~/Desktop` shortcut icon** in 1 click (`./manager.sh --desktop-icon`).
+- **1-Click Safe Updater (`⬆ Update` / `--update`)**: On-demand `git pull --ff-only` updater syncing latest modules, `.venv`, and shortcuts without background telemetry.
 - **Individual Status Diagnostics**: Runs individual module `--status` commands on demand and streams detailed health audits.
 - **Direct App Launchers**: One-click launchers for Geany, Markdown Viewer, LibreChat, Forgejo, Brightness Controller, and VirtualBox.
 
@@ -286,10 +302,14 @@ A modern, high-performance native desktop GUI control center for Debian and MX L
 # Launch GUI Manager (Non-root)
 ./manager.sh
 
-# Or manage desktop integration:
-cd Setup-GUI-Manager && sudo ./setup-manager.sh --install    # Install desktop launcher & symlink
-./Setup-GUI-Manager/setup-manager.sh --status              # Diagnostic status
-sudo ./Setup-GUI-Manager/setup-manager.sh --uninstall      # Clean uninstallation
+# Or manage desktop integration, Desktop icon & updates:
+./manager.sh --desktop-icon                                  # Place clickable icon on ~/Desktop
+./manager.sh --remove-desktop-icon                           # Remove only the ~/Desktop shortcut icon
+./manager.sh --update                                        # Pull latest suite updates (fast-forward)
+./manager.sh --install                                       # Rootless install (~/.local/bin + menu + Desktop)
+sudo ./manager.sh --install                                  # System-wide install (menu + Desktop + CLI)
+./manager.sh --status                                        # Diagnostic status
+./manager.sh --uninstall                                     # Clean uninstall (use sudo if installed system-wide)
 ```
 
 👉 **Documentation:** [Setup-GUI-Manager/README.md](Setup-GUI-Manager/README.md)

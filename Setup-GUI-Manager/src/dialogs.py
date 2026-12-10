@@ -8,6 +8,7 @@ import html
 import os
 import shutil
 import subprocess
+from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 from PySide6 import QtGui
@@ -20,6 +21,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QTableWidget,
@@ -45,10 +47,12 @@ from .constants import (
     COLOR_YELLOW,
     MODULE_BADGES,
     REPO_ROOT,
+    SCRIPT_DIR,
     STATUS_INSTALLED,
     STATUS_NOT_INSTALLED,
     STATUS_PARTIAL,
     STATUS_STOPPED,
+    USER_HOME,
     ModernStyleSheet,
     build_badge_stylesheet,
 )
@@ -384,6 +388,46 @@ class SettingsDialog(QDialog):
         preset_row.addStretch()
         root.addLayout(preset_row)
 
+        # Desktop Shortcut Icon Card (1-Click Create/Remove on ~/Desktop)
+        shortcut_card = QFrame()
+        shortcut_card.setStyleSheet(
+            f"QFrame {{ background-color: {COLOR_CARD}; border: 1px solid {COLOR_BORDER}; border-radius: 8px; }}"
+        )
+        sc_row = QHBoxLayout(shortcut_card)
+        sc_row.setContentsMargins(12, 8, 12, 8)
+        sc_row.setSpacing(10)
+
+        sc_info = QVBoxLayout()
+        sc_info.setSpacing(2)
+        sc_title = QLabel("<b>Desktop Shortcut Icon</b> (manager.sh Launcher)")
+        sc_title.setTextFormat(Qt.TextFormat.RichText)
+        sc_title.setStyleSheet(f"font-size: 13px; color: {COLOR_TEXT}; border: none;")
+        sc_info.addWidget(sc_title)
+
+        self.desktop_icon_status_lbl = QLabel("")
+        self.desktop_icon_status_lbl.setStyleSheet(f"font-size: 11.5px; color: {COLOR_MUTED}; border: none;")
+        sc_info.addWidget(self.desktop_icon_status_lbl)
+        sc_row.addLayout(sc_info, stretch=1)
+
+        self.btn_create_desk_icon = QPushButton("🖥 Create Desktop Icon")
+        self.btn_create_desk_icon.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_create_desk_icon.setStyleSheet(
+            f"background-color: rgba(6, 182, 212, 0.14); border: 1px solid {COLOR_CYAN}; color: {COLOR_CYAN}; padding: 5px 12px; border-radius: 6px; font-size: 12px; font-weight: 600;"
+        )
+        self.btn_create_desk_icon.clicked.connect(lambda: self._toggle_desktop_icon(True))
+        sc_row.addWidget(self.btn_create_desk_icon)
+
+        self.btn_remove_desk_icon = QPushButton("✖ Remove")
+        self.btn_remove_desk_icon.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_remove_desk_icon.setStyleSheet(
+            f"background-color: rgba(244, 63, 94, 0.12); border: 1px solid rgba(244, 63, 94, 0.4); color: #fb7185; padding: 5px 10px; border-radius: 6px; font-size: 12px;"
+        )
+        self.btn_remove_desk_icon.clicked.connect(lambda: self._toggle_desktop_icon(False))
+        sc_row.addWidget(self.btn_remove_desk_icon)
+
+        root.addWidget(shortcut_card)
+        self._refresh_desktop_icon_status()
+
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -465,7 +509,7 @@ class SettingsDialog(QDialog):
         btn_cancel.clicked.connect(self.reject)
         footer.addWidget(btn_cancel)
 
-        btn_apply = QPushButton("✔ Save & Apply Startup Settings")
+        btn_apply = QPushButton("✔ Save && Apply Startup Settings")
         btn_apply.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_apply.setStyleSheet(
             f"background-color: {COLOR_ACCENT}; border: 1px solid #38bdf8; color: #ffffff; font-weight: bold; padding: 7px 18px; border-radius: 6px;"
@@ -481,6 +525,39 @@ class SettingsDialog(QDialog):
     def _apply_minimal_ram(self) -> None:
         for item_id, (_, combo, _) in self._controls.items():
             combo.setCurrentIndex(0 if item_id in ("lowram-boost", "firewall-sandbox") else 1)
+
+    @staticmethod
+    def _desktop_shortcut_path() -> Path:
+        """Resolve Desktop directory dynamically and return the manager shortcut path."""
+        desk_dir = USER_HOME / "Desktop"
+        if shutil.which("xdg-user-dir"):
+            try:
+                res = subprocess.run(["xdg-user-dir", "DESKTOP"], capture_output=True, text=True, timeout=2, check=False)
+                out = res.stdout.strip()
+                if out and Path(out) != USER_HOME:
+                    desk_dir = Path(out)
+            except Exception:
+                pass
+        return desk_dir / "debian-dev-manager.desktop"
+
+    def _refresh_desktop_icon_status(self) -> None:
+        desk_file = self._desktop_shortcut_path()
+        exists = desk_file.is_file()
+        if exists:
+            self.desktop_icon_status_lbl.setText(f"<span style='color:{COLOR_GREEN};'>✔ Installed</span> at {html.escape(str(desk_file))}")
+            self.btn_create_desk_icon.setText("⟳ Refresh Desktop Icon")
+        else:
+            self.desktop_icon_status_lbl.setText(f"Places clickable shortcut icon at {html.escape(str(desk_file))}")
+            self.btn_create_desk_icon.setText("🖥 Create Desktop Icon")
+        self.btn_remove_desk_icon.setVisible(exists)
+
+    def _toggle_desktop_icon(self, create: bool) -> None:
+        flag = "--desktop-icon" if create else "--remove-desktop-icon"
+        manager_sh = SCRIPT_DIR / "setup-manager.sh"
+        res = subprocess.run(["bash", str(manager_sh), flag], cwd=str(REPO_ROOT), capture_output=True, text=True, check=False)
+        self._refresh_desktop_icon_status()
+        if res.returncode != 0:
+            QMessageBox.warning(self, "Desktop Shortcut", res.stderr.strip() or "Failed to update Desktop shortcut icon.")
 
     def _on_apply(self) -> None:
         self.pending_commands = []

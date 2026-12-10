@@ -4,9 +4,10 @@ and Qt stylesheet definitions for Debian Dev Suite Manager.
 """
 
 import getpass
+import json
 import os
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Any, Dict, Tuple
 
 # Dynamic Paths & Zero Hardcoding (src/constants.py -> Setup-GUI-Manager/ -> repo root)
 SCRIPT_DIR = Path(__file__).resolve().parent.parent
@@ -91,6 +92,60 @@ COLOR_CONSOLE_BG = "#090d16"   # Deep Terminal Black
 ZOOM_MIN = 1.0
 ZOOM_MAX = 1.6
 ZOOM_STEP = 0.1
+
+GUI_PREFS_FILE = USER_HOME / ".config" / "debian-dev-suite" / "gui_manager.json"
+
+
+def _clamp_gui_prefs(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate and clamp persistent GUI Manager layout/zoom preferences."""
+    try:
+        z = float(raw.get("zoom_scale", ZOOM_MIN))
+    except (TypeError, ValueError):
+        z = ZOOM_MIN
+    zoom = round(max(ZOOM_MIN, min(ZOOM_MAX, z)), 1)
+
+    try:
+        compact_h = int(raw.get("compact_console_size", 190))
+    except (TypeError, ValueError):
+        compact_h = 190
+    compact_h = max(140, min(420, compact_h))
+
+    return {
+        "zoom_scale": zoom,
+        "console_visible": bool(raw.get("console_visible", True)),
+        "console_expanded": bool(raw.get("console_expanded", False)),
+        "compact_console_size": compact_h,
+        "is_maximized": bool(raw.get("is_maximized", False)),
+    }
+
+
+def load_gui_prefs(prefs_path: Path = GUI_PREFS_FILE) -> Dict[str, Any]:
+    """Load persisted zoom/console UI preferences safely from JSON."""
+    if not prefs_path.is_file():
+        return _clamp_gui_prefs({})
+    try:
+        raw = json.loads(prefs_path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            return _clamp_gui_prefs(raw)
+    except Exception:
+        pass
+    return _clamp_gui_prefs({})
+
+
+def save_gui_prefs(prefs: Dict[str, Any], prefs_path: Path = GUI_PREFS_FILE) -> bool:
+    """Persist zoom/console UI preferences atomically with 0600 permissions."""
+    clean = _clamp_gui_prefs(prefs)
+    try:
+        prefs_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = prefs_path.with_suffix(".json.tmp")
+        fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(clean, handle, indent=2)
+        os.chmod(str(tmp_path), 0o600)
+        os.replace(str(tmp_path), str(prefs_path))
+        return True
+    except Exception:
+        return False
 
 # Monogram Developer Badges (Native Vector Colors - High-Contrast Dark UI Palette)
 # Tuple: (2-3 char uppercase code, bright high-contrast accent hex)

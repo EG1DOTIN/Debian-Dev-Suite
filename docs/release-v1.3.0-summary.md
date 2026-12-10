@@ -31,13 +31,17 @@ Upgraded [Setup-GUI-Manager](../Setup-GUI-Manager/README.md) (`24` audited modul
 - **Bottom Terminal Hide/Show & Expand/Collapse**:
   - Added header **`💻 Hide Terminal` / `💻 Show Terminal`** button (`toggle_console_visibility()`) and console **`✕ Hide`** button to toggle bottom console visibility while preserving its bottom dock position (`splitter.indexOf(console_widget) == 1`).
   - Added console **`⤢ Expand` / `⤡ Collapse`** button (`toggle_console_expand()`) to grow/shrink bottom terminal height (~`62%` vs compact `~190px`) without detaching from the bottom; automatically opens before streaming any command output.
-- **UI Zoom Controls (`100%` Minimum – `160%`)**:
-  - Added header **`−` / `100%` / `+`** zoom bar and keyboard shortcuts (`Ctrl++`, `Ctrl+=`, `Ctrl+-`, `Ctrl+0`) backed by `ModernStyleSheet.build_style(scale)` and `ModuleCardWidget.apply_zoom(scale)`, keeping `100%` (`920×640`) as `ZOOM_MIN` and scaling cards, badges, headers, console, and modal dialogs (`ModuleDetailsDialog`, `SettingsDialog`) up to `1.6x`.
+- **UI Zoom Controls (`100%` Minimum – `160%`) & Saved Layout State**:
+  - Added header **`−` / `100%` / `+`** zoom bar and keyboard shortcuts (`Ctrl++`, `Ctrl+=`, `Ctrl+-`, `Ctrl+0`) backed by `ModernStyleSheet.build_style(scale)` and `ModuleCardWidget.apply_zoom(scale)`, keeping `100%` (`920×640`) as `ZOOM_MIN` and scaling cards, badges, headers, console, and modal dialogs (`ModuleDetailsDialog`, `SettingsDialog`) cleanly in place without corrupting maximized windows.
+  - Added persistent local UI state (`load_gui_prefs()` / `save_gui_prefs()` in `~/.config/debian-dev-suite/gui_manager.json`, `0600`) remembering chosen zoom level, bottom terminal visibility/expand state, compact console height, and maximized state across restarts.
 - **Extended Runtime Status Filter Pills**:
   - Added live-counted status pills alongside search & category filters: **`All`**, **`✔ Installed`**, **`▶ Running`**, **`✦ Ready`**, **`⏸ Stopped`**, **`⚠ Partial`**, and **`○ Available`** (`_matches_status_filter()`, `_refresh_status_counts()`, `_fit_pill_widths()`).
 - **High-Contrast RGBA Monogram Badges & Module Wiring**:
   - Fixed the Qt QSS 8-digit hex alpha ambiguity (`#RRGGBB22` parsed by Qt as `#AARRGGBB`) by introducing `hex_to_rgb()` and `build_badge_stylesheet()` with true `rgba(r, g, b, alpha)` gradients, high-contrast dark-UI accent colors, and uniform 2–3 character codes across all `24` modules.
   - Added `ModuleDetector.check_battery_monitor()`, `check_drawing()`, `check_notes()`, registered Battery Monitor & Joplin Notes in `AutostartManager.AUTOSTART_ITEMS` (`12` total), and added Doctor checks `#21–#23` in [Setup-Doctor/doctor.sh](../Setup-Doctor/doctor.sh).
+- **Desktop Shortcut Icon & 1-Click Safe Suite Updater** — [setup-manager.sh](../Setup-GUI-Manager/setup-manager.sh), [main_window.py](../Setup-GUI-Manager/src/main_window.py), [dialogs.py](../Setup-GUI-Manager/src/dialogs.py):
+  - Added `--desktop-icon` / `--remove-desktop-icon` (plus integration in `--install`, `--uninstall`, `--status`, and 1-click button in `SettingsDialog`) placing a trusted, executable `.desktop` shortcut onto the dynamically resolved `~/Desktop` folder (`gio set metadata::trusted true`).
+  - Added `--update` / `--check-update` and header **`⬆ Update`** button running safe fast-forward `git pull --ff-only`, `.venv` sync, shortcut refresh, and live UI version reload strictly on explicit user trigger (zero background telemetry).
 
 ---
 
