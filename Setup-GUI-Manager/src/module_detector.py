@@ -414,6 +414,58 @@ class ModuleDetector:
         return STATUS_NOT_INSTALLED, "Not installed"
 
     @staticmethod
+    def check_battery_monitor() -> Tuple[str, str]:
+        """Check battery-monitor daemon process, config thresholds, and launcher integration."""
+        try:
+            res = subprocess.run(
+                ["pgrep", "-f", r"Setup-Battery-Monitor/main\.py.*--daemon|battery-monitor --daemon"],
+                capture_output=True,
+                text=True,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                pids = " ".join(res.stdout.split())
+                return STATUS_INSTALLED, f"Active & Monitoring (PID: {pids})"
+        except Exception:
+            pass
+        if (USER_HOME / ".local" / "bin" / "battery-monitor").is_file() or (
+            USER_HOME / ".config" / "battery-monitor" / "config.json"
+        ).is_file():
+            return STATUS_STOPPED, "Configured (daemon stopped — click Start or --gui)"
+        return STATUS_NOT_INSTALLED, "Not installed"
+
+    @staticmethod
+    def check_drawing() -> Tuple[str, str]:
+        """Check KolourPaint and Xournal++ binaries for canvas drawing & PDF annotation."""
+        has_kp = bool(shutil.which("kolourpaint"))
+        has_xpp = bool(shutil.which("xournalpp"))
+        if has_kp and has_xpp:
+            return STATUS_INSTALLED, "Active (KolourPaint + Xournal++)"
+        if has_kp or has_xpp:
+            which = "KolourPaint" if has_kp else "Xournal++"
+            return STATUS_PARTIAL, f"{which} installed"
+        return STATUS_NOT_INSTALLED, "Not installed"
+
+    @staticmethod
+    def check_notes() -> Tuple[str, str]:
+        """Check Joplin CLI and/or official Joplin Desktop AppImage installation."""
+        cli_bin = USER_HOME / ".local" / "bin" / "joplin"
+        has_cli = cli_bin.is_file() or bool(shutil.which("joplin"))
+        desk_appimage = USER_HOME / ".local" / "share" / "dev-setups" / "joplin-desktop" / "Joplin.AppImage"
+        has_desktop = (
+            desk_appimage.is_file()
+            or bool(shutil.which("joplin-desktop"))
+            or Path("/opt/Joplin/joplin-desktop").is_file()
+            or Path("/usr/bin/@joplinapp-desktop").is_file()
+        )
+        if has_cli and has_desktop:
+            return STATUS_INSTALLED, "Active (Joplin CLI + Desktop)"
+        if has_cli:
+            return STATUS_INSTALLED, "Active (Joplin CLI — rootless Markdown notes)"
+        if has_desktop:
+            return STATUS_INSTALLED, "Active (Joplin Desktop)"
+        return STATUS_NOT_INSTALLED, "Not installed"
+
+    @staticmethod
     def check_doctor() -> Tuple[str, str]:
         """Setup-Doctor is always ready without installation."""
         return STATUS_INSTALLED, "Diagnostic & Health Audit Suite Ready"

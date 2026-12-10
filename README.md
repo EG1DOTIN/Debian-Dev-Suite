@@ -1,6 +1,6 @@
-# Debian Dev Suite [![Version](https://img.shields.io/badge/version-v1.2.0-0284c7.svg?style=flat-square)](VERSION) [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg?style=flat-square)](LICENSE) [![Telemetry: 0](https://img.shields.io/badge/telemetry-0%20(zero)-emerald.svg?style=flat-square)](#) [![Platform](https://img.shields.io/badge/platform-Debian%20%7C%20MX%20Linux%20%7C%20antiX-crimson.svg?style=flat-square)](#)
+# Debian Dev Suite [![Version](https://img.shields.io/badge/version-v1.3.0-0284c7.svg?style=flat-square)](VERSION) [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg?style=flat-square)](LICENSE) [![Telemetry: 0](https://img.shields.io/badge/telemetry-0%20(zero)-emerald.svg?style=flat-square)](#) [![Platform](https://img.shields.io/badge/platform-Debian%20%7C%20MX%20Linux%20%7C%20antiX-crimson.svg?style=flat-square)](#)
 
-> **Current Release:** `v1.2.0` • Single Source of Truth: [`VERSION`](VERSION) • [v1.2.0 Release Summary](docs/release-v1.2.0-summary.md) • [v1.1.0 Fixes](docs/bug-fixes-and-enhanecments.md)
+> **Current Release:** `v1.3.0` • Single Source of Truth: [`VERSION`](VERSION) • [v1.3.0 Release Summary](docs/release-v1.3.0-summary.md) • [v1.2.0 Release Summary](docs/release-v1.2.0-summary.md) • [v1.1.0 Fixes](docs/bug-fixes-and-enhanecments.md)
 
 A modular, **ultra-lightweight, 100% open-source, secure**, and **privacy-focused (0 telemetry)** developer environment toolkit for **Debian, MX Linux, antiX, Ubuntu, Linux Mint, Devuan**, and all Debian-derived distributions.
 
@@ -14,14 +14,29 @@ Designed to turn any machine—from ultra-resource-constrained legacy hardware (
 
 ## 1-Click Visual Control Center & System Doctor
 
-### 🖥️ Master GUI Manager (`Debian Dev Suite Manager (v1.2.0)`)
+### 🖥️ Master GUI Manager (`Debian Dev Suite Manager (v1.3.0)`)
 Launch the modern graphical control center to visually inspect all components, trigger 1-click installations or clean uninstalls, watch live shell commands stream in an embedded terminal, and inspect individual module diagnostics:
 
 ![Debian Dev Suite Master GUI Manager](Setup-GUI-Manager/gui-manager-preview.png)
 
 ```bash
-./manager.sh
+./manager.sh                        # Launch GUI Control Center (remembers zoom & terminal layout)
+./manager.sh --desktop-icon         # Create clickable Desktop launch icon (~/Desktop)
+./manager.sh --install              # Rootless install (app menu, Desktop icon & ~/.local/bin)
+sudo ./manager.sh --install         # System-wide install (/usr/share + /usr/local/bin + Desktop)
+./manager.sh --status               # Non-root dependency & desktop shortcut health check
+./manager.sh --remove-desktop-icon  # Remove only the ~/Desktop shortcut icon
+./manager.sh --uninstall            # Remove user-space shortcuts, Desktop icon & wrapper
+sudo ./manager.sh --uninstall       # Also remove system-wide shortcuts & /usr/local/bin command
 ```
+
+### 🔄 How to Update Debian Dev Suite
+Debian Dev Suite enforces zero background telemetry—updates run strictly on demand when you trigger them:
+```bash
+./manager.sh --check-update   # Preview new upstream commits without modifying local files
+./manager.sh --update         # Fast-forward pull latest suite modules, sync .venv & shortcuts
+```
+Or click the **`⬆ Update`** button directly inside the **GUI Manager** header. See [Setup-GUI-Manager/README.md](Setup-GUI-Manager/README.md#how-to-update-debian-dev-suite) for full details on safe SSH/HTTPS fallback and local branch handling.
 
 ### 🩺 System Doctor (CLI Health Audit)
 Instantly audit your system's hardware, CPU vector instructions, RAM, GPU drivers, CMOS clock integrity, and installed suite modules:
@@ -98,6 +113,9 @@ Every tool in this repository is strictly audited against our four non-negotiabl
 | **Setup-Firewall-Sandbox** | `ufw` + `gufw` GUI + `firejail` | **100% Open Source** (GPL-3.0 / GPL-2.0) | **< 2 MB idle RAM.** Kernel netfilter + seccomp/namespaces. | **100% Private (0 Telemetry).** Offline packet & sandbox policies. | Deny-incoming host firewall, optional GUI manager, and kernel namespace sandboxing for browsers and untrusted apps. |
 | **Setup-Secrets** | KeePassXC + hardened `~/.ssh` (0700) | **100% Open Source** (GPL-2.0/3.0) | **~20–30 MB RAM** only while open. | **100% Offline Vault.** Zero cloud sync, auto-clears clipboard. | Encrypted `.kdbx` password & SSH secret vault with SSH Agent integration and zero-telemetry local storage. |
 | **Setup-Capture** | Flameshot + SimpleScreenRecorder (SSR) | **100% Open Source** (GPL-3.0) | **0 MB idle RAM** when manual. Lightweight Qt GUI. | **100% Local.** Zero cloud uploads; offline PNG/MP4/MKV. | Fast screenshot annotation (blur, arrows, text) and low-CPU X11 bug/demo recording without Electron overhead. |
+| **Setup-Battery-Monitor** | Python 3 stdlib daemon + PySide6 GUI + optional `tlp` | **100% Open Source** (MIT / GPL) | **~8–12 MB RAM** idle background daemon. | **Absolute 0 Telemetry.** Local sysfs checks & offline WAV synthesis. | Customizable Low (`20–25%`) & Critical (`10%`) battery sound alarms (`paplay`/`pw-play`/`aplay`) + `notify-send` alerts with TLP awareness. |
+| **Setup-Drawing** | KolourPaint + Xournal++ (native Qt & GTK3) | **100% Open Source** (GPL-2.0 / LGPL-2.0) | **~20–50 MB RAM** while open, **0 MB idle**. | **Absolute 0 Telemetry.** 100% offline local editors; no daemons. | Fast raster pixel/mockup editing (KolourPaint) alongside whiteboard sketching & full PDF annotation/signing (Xournal++). |
+| **Setup-Notes** | Joplin CLI/TUI (Node) + optional Desktop AppImage | **100% Open Source** (MIT) | **~40–60 MB RAM** (CLI), **0 MB idle**. | **Zero Telemetry.** Auto-update, geolocation & Clipper HTTP disabled by default; supports E2EE sync. | Local-first Markdown notebook & developer knowledge base with SHA512-verified optional AppImage and manual autostart control. |
 
 ---
 
@@ -105,9 +123,9 @@ Every tool in this repository is strictly audited against our four non-negotiabl
 
 | System Profile | Target CPU | Target RAM | GPU / Acceleration | Recommended Modules |
 |---|---|---|---|---|
-| **Modern Workstation / Laptop** | Core i3/i5/i7/i9, AMD Ryzen | 4 GB – 16 GB+ | NVIDIA (CUDA), Vulkan, OpenBLAS | `doctor.sh`, `Setup-LLAMA-CPP`, `Setup-Dev-Tools`, `Setup-Doctor`, `Setup-Tmux`, `Setup-Config-Sync`, `Setup-GDrive`, `Setup-Geany`, `Setup-MD-Viewer`, `Setup-Local-GitHub`, `Setup-Virtual-Box`, `Setup-Hinglish`, `Setup-Brightness`, `Setup-Deep-Sleep`, `Setup-Libre-Chat`, `Setup-Detailed-Conkey`, `Setup-LowRAM-Boost`, `Setup-Firewall-Sandbox`, `Setup-Secrets`, `Setup-Capture` |
-| **Lightweight Distro (MX Linux)** | 64-bit Dual/Quad-Core | 4 GB – 8 GB | NVIDIA (MX Driver Installer) / Vulkan | `doctor.sh`, `Setup-LLAMA-CPP`, `Setup-Dev-Tools`, `Setup-Doctor`, `Setup-Tmux`, `Setup-Config-Sync`, `Setup-GDrive`, `Setup-Geany`, `Setup-MD-Viewer`, `Setup-Sync-Time`, `Setup-Local-GitHub`, `Setup-Virtual-Box`, `Setup-Hinglish`, `Setup-Brightness`, `Setup-Deep-Sleep`, `Setup-Libre-Chat`, `Setup-Detailed-Conkey`, `Setup-LowRAM-Boost`, `Setup-Firewall-Sandbox`, `Setup-Secrets`, `Setup-Capture` |
-| **Ultra-Low-Spec (antiX / Legacy)** | Vintage 64-bit Dual-Core (e.g. Core 2 Duo, Pentium Dual-Core) | 2 GB – 4 GB | None (Pure SSE CPU inference) | `doctor.sh`, `Setup-LLAMA-CPP-LEGACY`, `Setup-Dev-Tools` (CLI/Git), `Setup-Doctor`, `Setup-Tmux`, `Setup-Config-Sync`, `Setup-GDrive`, `Setup-Geany`, `Setup-MD-Viewer`, `Setup-Sync-Time`, `Setup-Local-GitHub`, `Setup-Hinglish`, `Setup-Brightness`, `Setup-Deep-Sleep`, `Setup-Detailed-Conkey`, `Setup-LowRAM-Boost`, `Setup-Firewall-Sandbox`, `Setup-Secrets`, `Setup-Capture` |
+| **Modern Workstation / Laptop** | Core i3/i5/i7/i9, AMD Ryzen | 4 GB – 16 GB+ | NVIDIA (CUDA), Vulkan, OpenBLAS | `doctor.sh`, `Setup-LLAMA-CPP`, `Setup-Dev-Tools`, `Setup-Doctor`, `Setup-Tmux`, `Setup-Config-Sync`, `Setup-GDrive`, `Setup-Geany`, `Setup-MD-Viewer`, `Setup-Local-GitHub`, `Setup-Virtual-Box`, `Setup-Hinglish`, `Setup-Brightness`, `Setup-Deep-Sleep`, `Setup-Battery-Monitor`, `Setup-Libre-Chat`, `Setup-Detailed-Conkey`, `Setup-LowRAM-Boost`, `Setup-Firewall-Sandbox`, `Setup-Secrets`, `Setup-Capture`, `Setup-Drawing`, `Setup-Notes` |
+| **Lightweight Distro (MX Linux)** | 64-bit Dual/Quad-Core | 4 GB – 8 GB | NVIDIA (MX Driver Installer) / Vulkan | `doctor.sh`, `Setup-LLAMA-CPP`, `Setup-Dev-Tools`, `Setup-Doctor`, `Setup-Tmux`, `Setup-Config-Sync`, `Setup-GDrive`, `Setup-Geany`, `Setup-MD-Viewer`, `Setup-Sync-Time`, `Setup-Local-GitHub`, `Setup-Virtual-Box`, `Setup-Hinglish`, `Setup-Brightness`, `Setup-Deep-Sleep`, `Setup-Battery-Monitor`, `Setup-Libre-Chat`, `Setup-Detailed-Conkey`, `Setup-LowRAM-Boost`, `Setup-Firewall-Sandbox`, `Setup-Secrets`, `Setup-Capture`, `Setup-Drawing`, `Setup-Notes` |
+| **Ultra-Low-Spec (antiX / Legacy)** | Vintage 64-bit Dual-Core (e.g. Core 2 Duo, Pentium Dual-Core) | 2 GB – 4 GB | None (Pure SSE CPU inference) | `doctor.sh`, `Setup-LLAMA-CPP-LEGACY`, `Setup-Dev-Tools` (CLI/Git), `Setup-Doctor`, `Setup-Tmux`, `Setup-Config-Sync`, `Setup-GDrive`, `Setup-Geany`, `Setup-MD-Viewer`, `Setup-Sync-Time`, `Setup-Local-GitHub`, `Setup-Hinglish`, `Setup-Brightness`, `Setup-Deep-Sleep`, `Setup-Battery-Monitor`, `Setup-Detailed-Conkey`, `Setup-LowRAM-Boost`, `Setup-Firewall-Sandbox`, `Setup-Secrets`, `Setup-Capture`, `Setup-Drawing`, `Setup-Notes` (CLI) |
 
 ---
 
@@ -115,7 +133,7 @@ Every tool in this repository is strictly audited against our four non-negotiabl
 
 ```text
 Debian-Dev-Suite/
-├── VERSION                                  # Single source of truth version definition (v1.2.0)
+├── VERSION                                  # Single source of truth version definition (v1.3.0)
 ├── manager.sh                               # 1-Click root launcher for Master GUI Manager
 ├── doctor.sh                                # 1-Click root launcher for system & suite diagnostics
 ├── README.md                                # Master repository documentation & audit table
@@ -244,6 +262,20 @@ Debian-Dev-Suite/
 │   ├── README.md                            # Screenshot & lightweight screen recorder guide
 │   └── setup-capture.sh                     # Flameshot & SSR installer/configurator
 │
+├── Setup-Battery-Monitor/                   # Customizable Low & Critical battery sound alerts
+│   ├── README.md                            # Thresholds, sound customization & TLP integration guide
+│   ├── setup-battery-monitor.sh             # Lifecycle installer, daemon control, --autostart & --test
+│   ├── main.py                              # Unified CLI/daemon entrypoint
+│   └── src/                                 # Modular package (config, battery_reader, sound_alert, monitor, cli, gui)
+│
+├── Setup-Drawing/                           # Lightweight canvas painting & PDF annotation
+│   ├── README.md                            # KolourPaint & Xournal++ guide & command reference
+│   └── setup-drawing.sh                     # Native APT installer, status check & uninstaller
+│
+├── Setup-Notes/                             # Offline-first Markdown notes & E2EE knowledge base
+│   ├── README.md                            # Joplin CLI vs Desktop guide & privacy hardening reference
+│   └── setup-notes.sh                       # Rootless CLI / SHA512 Desktop installer & autostart manager
+│
 └── Setup-Sync-Time/                         # Network & offline clock recovery
     ├── README.md                            # RTC CMOS Year 2008 failure guide & fix breakdown
     └── sync-time.sh                         # Multi-stage hierarchy synchronizer
@@ -251,16 +283,18 @@ Debian-Dev-Suite/
 
 ---
 
-## Repository Modules (1 to 22)
+## Repository Modules (1 to 25)
 
 ### 1. [Setup-GUI-Manager](Setup-GUI-Manager/README.md) (Master Visual Control Center & Orchestrator)
 
 A modern, high-performance native desktop GUI control center for Debian and MX Linux systems. It provides a visual dashboard to audit installed components, trigger one-click installs/uninstalls, view real-time terminal output, and check individual module diagnostics.
 
-- **See What Is Installed**: Real-time asynchronous module detection with color-coded status pills (🟢 Installed, 🟡 Partial, ⚪ Available).
-- **1-Click Install & Clean Uninstall**: Manage any component directly from the visual card grid with confirmation safety prompts.
-- **Per-App Startup Settings (`⚙ Settings`)**: Configure individual services and utilities (Conky, Forgejo, LibreChat, Brightness Restore, Google Drive, Local AI, Hinglish, UFW, `earlyoom`, ZRAM) as Auto-Start on Boot/Login or Manual Start Only.
-- **Live Terminal Console**: Streams command stdout/stderr line-by-line with full ANSI color translation and an interactive stdin input field.
+- **See What Is Installed**: Real-time asynchronous module detection across all 24 modules (`INSTALLED`, `RUNNING`, `READY`, `STOPPED`, `PARTIAL`, `AVAILABLE`).
+- **Category & Status Filter Pills**: Filter instantly by category, keyword search, and runtime status pills (**All**, **Installed**, **Running**, **Ready**, **Stopped**, **Partial**, **Available**).
+- **UI Scaling (100% – 160%)**: Increase or decrease overall interface scale (**+** / **100%** / **−** or `Ctrl++` / `Ctrl+-` / `Ctrl+0`) with baseline `100%` locked as the minimum size.
+- **Hideable & Expandable Bottom Terminal**: Toggle bottom console visibility (`Hide / Show Terminal`) or expand/collapse its bottom pane height (`⤢ Expand / ⤡ Collapse`) while streaming ANSI output line-by-line.
+- **Per-App Startup Settings (`⚙ Settings`) & Desktop Icon**: Configure 12 individual services/utilities as **Auto-Start** or **Manual**, and create/remove a clickable **`~/Desktop` shortcut icon** in 1 click (`./manager.sh --desktop-icon`).
+- **1-Click Safe Updater (`⬆ Update` / `--update`)**: On-demand `git pull --ff-only` updater syncing latest modules, `.venv`, and shortcuts without background telemetry.
 - **Individual Status Diagnostics**: Runs individual module `--status` commands on demand and streams detailed health audits.
 - **Direct App Launchers**: One-click launchers for Geany, Markdown Viewer, LibreChat, Forgejo, Brightness Controller, and VirtualBox.
 
@@ -268,10 +302,14 @@ A modern, high-performance native desktop GUI control center for Debian and MX L
 # Launch GUI Manager (Non-root)
 ./manager.sh
 
-# Or manage desktop integration:
-cd Setup-GUI-Manager && sudo ./setup-manager.sh --install    # Install desktop launcher & symlink
-./Setup-GUI-Manager/setup-manager.sh --status              # Diagnostic status
-sudo ./Setup-GUI-Manager/setup-manager.sh --uninstall      # Clean uninstallation
+# Or manage desktop integration, Desktop icon & updates:
+./manager.sh --desktop-icon                                  # Place clickable icon on ~/Desktop
+./manager.sh --remove-desktop-icon                           # Remove only the ~/Desktop shortcut icon
+./manager.sh --update                                        # Pull latest suite updates (fast-forward)
+./manager.sh --install                                       # Rootless install (~/.local/bin + menu + Desktop)
+sudo ./manager.sh --install                                  # System-wide install (menu + Desktop + CLI)
+./manager.sh --status                                        # Diagnostic status
+./manager.sh --uninstall                                     # Clean uninstall (use sudo if installed system-wide)
 ```
 
 👉 **Documentation:** [Setup-GUI-Manager/README.md](Setup-GUI-Manager/README.md)
@@ -695,6 +733,50 @@ sudo ./setup-capture.sh --uninstall
 
 ---
 
+### 23. [Setup-Battery-Monitor](Setup-Battery-Monitor/README.md) (Customizable Low & Critical Battery Sound Alarms)
+
+Ultra-light user-space battery alert daemon playing built-in offline chimes or custom sound files alongside `notify-send` alerts below user-configured **Low** (`20–25%`) and **Critical** (`10%`) battery levels, with optional `TLP` power telemetry integration.
+
+```bash
+cd Setup-Battery-Monitor && ./setup-battery-monitor.sh --install
+./setup-battery-monitor.sh --low 25 --critical 10
+./setup-battery-monitor.sh --test-sound critical
+./setup-battery-monitor.sh --gui
+```
+
+👉 **Documentation:** [Setup-Battery-Monitor/README.md](Setup-Battery-Monitor/README.md)
+
+---
+
+### 24. [Setup-Drawing](Setup-Drawing/README.md) (KolourPaint & Xournal++)
+
+Lightweight, offline raster painting (**KolourPaint**) and handwriting whiteboard / PDF annotation (**Xournal++**) from official Debian repositories with zero background daemons or telemetry.
+
+```bash
+cd Setup-Drawing && sudo ./setup-drawing.sh --install
+./setup-drawing.sh --status
+sudo ./setup-drawing.sh --uninstall
+```
+
+👉 **Documentation:** [Setup-Drawing/README.md](Setup-Drawing/README.md)
+
+---
+
+### 25. [Setup-Notes](Setup-Notes/README.md) (Joplin Markdown Notebook & E2EE Sync)
+
+Local-first Markdown notes and knowledge base powered by **Joplin**, supporting an ultra-lightweight rootless CLI (`--cli`), an optional SHA512-verified Desktop AppImage (`--desktop`), disabled auto-update/location telemetry, and manual autostart control.
+
+```bash
+cd Setup-Notes && ./setup-notes.sh --cli      # Lightweight terminal notes (rootless)
+cd Setup-Notes && ./setup-notes.sh --desktop  # Optional SHA512-verified AppImage
+./setup-notes.sh --status
+./setup-notes.sh --autostart on|off
+```
+
+👉 **Documentation:** [Setup-Notes/README.md](Setup-Notes/README.md)
+
+---
+
 ## Quick Start Command Reference
 
 | Module | Quick Install Command | Clean Uninstall Command | Verification / Usage | Key Advantage |
@@ -722,6 +804,9 @@ sudo ./setup-capture.sh --uninstall
 | **Setup-Firewall-Sandbox** | `cd Setup-Firewall-Sandbox && sudo ./setup-firewall-sandbox.sh --install` | `cd Setup-Firewall-Sandbox && sudo ./setup-firewall-sandbox.sh --uninstall` | `./setup-firewall-sandbox.sh --status` | Deny-incoming UFW firewall + optional GUFW + Firejail app sandbox |
 | **Setup-Secrets** | `cd Setup-Secrets && sudo ./setup-secrets.sh --install` | `cd Setup-Secrets && sudo ./setup-secrets.sh --uninstall` | `./setup-secrets.sh --status` | KeePassXC offline `.kdbx` vault & hardened `0700` `~/.ssh` |
 | **Setup-Capture** | `cd Setup-Capture && sudo ./setup-capture.sh --install` | `cd Setup-Capture && sudo ./setup-capture.sh --uninstall` | `./setup-capture.sh --status` | Flameshot annotated screenshots + SimpleScreenRecorder X11 capture |
+| **Setup-Battery-Monitor** | `cd Setup-Battery-Monitor && ./setup-battery-monitor.sh --install` | `cd Setup-Battery-Monitor && ./setup-battery-monitor.sh --uninstall` | `./setup-battery-monitor.sh --low 25 --critical 10` | Custom Low (`20–25%`) & Critical (`10%`) battery sound alarms + TLP awareness |
+| **Setup-Drawing** | `cd Setup-Drawing && sudo ./setup-drawing.sh --install` | `cd Setup-Drawing && sudo ./setup-drawing.sh --uninstall` | `./setup-drawing.sh --status` | Fast Qt pixel markup (KolourPaint) + GTK3 PDF annotator (Xournal++) |
+| **Setup-Notes** | `cd Setup-Notes && ./setup-notes.sh --cli` | `cd Setup-Notes && ./setup-notes.sh --uninstall` | `./setup-notes.sh --status` | Rootless offline Markdown notes (CLI) + SHA512 AppImage & zero telemetry |
 
 ---
 
@@ -796,6 +881,9 @@ All third-party tools, compilers, runtimes, daemons, and fonts remain the intell
 | **KeePassXC** | KeePassXC Team (`keepassxreboot`) | [github.com/keepassxreboot/keepassxc](https://github.com/keepassxreboot/keepassxc) | GPL-2.0 / GPL-3.0 | Cross-platform offline encrypted `.kdbx` password manager managed by `Setup-Secrets`. |
 | **Flameshot** | Alejandro Sirgo (`flameshot-org`) | [github.com/flameshot-org/flameshot](https://github.com/flameshot-org/flameshot) | GPL-3.0 License | Lightweight Qt screenshot annotation tool managed by `Setup-Capture`. |
 | **SimpleScreenRecorder** | Maarten Baert (`MaartenBaert`) | [github.com/MaartenBaert/ssr](https://github.com/MaartenBaert/ssr) | GPL-3.0 License | High-performance Qt X11 screen recorder managed by `Setup-Capture`. |
+| **KolourPaint** | KDE Community | [github.com/KDE/kolourpaint](https://github.com/KDE/kolourpaint) | GPL-2.0+ / LGPL-2.0+ | Lightweight Qt raster pixel & screenshot mockup editor managed by `Setup-Drawing`. |
+| **Xournal++** | Xournal++ Developers | [github.com/xournalpp/xournalpp](https://github.com/xournalpp/xournalpp) | GPL-2.0 License | GTK3 handwriting whiteboard and PDF annotation tool managed by `Setup-Drawing`. |
+| **Joplin** | Laurent Cozic & Contributors | [github.com/laurent22/joplin](https://github.com/laurent22/joplin) | MIT License | Local-first encrypted Markdown note-taking CLI & Desktop app managed by `Setup-Notes`. |
 
 ---
 

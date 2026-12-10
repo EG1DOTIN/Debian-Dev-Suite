@@ -33,6 +33,7 @@ from .constants import (
     STATUS_PARTIAL,
     STATUS_STOPPED,
     STATUS_UNKNOWN,
+    build_badge_stylesheet,
 )
 
 
@@ -56,6 +57,7 @@ class ModuleCardWidget(QFrame):
         self.module = module
         self.status = STATUS_UNKNOWN
         self.status_text = "Checking..."
+        self._zoom_scale = 1.0
         self.setObjectName("moduleCard")
         self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
@@ -63,81 +65,63 @@ class ModuleCardWidget(QFrame):
 
     def setup_ui(self) -> None:
         """Build card header, description, path badge, and footer action buttons."""
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(8)
+        self._main_layout = QVBoxLayout(self)
+        self._main_layout.setContentsMargins(18, 16, 18, 16)
+        self._main_layout.setSpacing(8)
 
-        top_row = QHBoxLayout()
-        top_row.setSpacing(12)
+        self._top_row = QHBoxLayout()
+        self._top_row.setSpacing(12)
 
-        badge_code, badge_color = MODULE_BADGES.get(self.module["id"], ("APP", "#0284c7"))
-        badge_lbl = QLabel(badge_code)
-        badge_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        badge_lbl.setFixedSize(42, 42)
-        badge_lbl.setStyleSheet(f"""
-            background-color: {badge_color}22;
-            color: {badge_color};
-            border: 1.5px solid {badge_color}66;
-            border-radius: 9px;
-            font-size: 13px;
-            font-weight: 900;
-            font-family: 'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace;
-        """)
-        top_row.addWidget(badge_lbl)
+        badge_code, badge_color = MODULE_BADGES.get(self.module["id"], ("APP", "#38bdf8"))
+        self._badge_code = badge_code
+        self._badge_color = badge_color
+        self.badge_lbl = QLabel(badge_code)
+        self.badge_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.badge_lbl.setFixedSize(44, 44)
+        self.badge_lbl.setStyleSheet(build_badge_stylesheet(badge_color, badge_code, scale=1.0))
+        self._top_row.addWidget(self.badge_lbl)
 
         title_col = QVBoxLayout()
         title_col.setSpacing(2)
         self.title_lbl = QLabel(self.module["title"])
-        self.title_lbl.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {COLOR_TEXT}; background: transparent;")
         title_col.addWidget(self.title_lbl)
 
         self.category_lbl = QLabel(self.module["category"])
-        self.category_lbl.setStyleSheet(
-            f"font-size: 11px; color: {COLOR_MUTED}; text-transform: uppercase; font-weight: 700; letter-spacing: 0.8px; background: transparent;"
-        )
         title_col.addWidget(self.category_lbl)
-        top_row.addLayout(title_col)
-        top_row.addStretch()
+        self._top_row.addLayout(title_col)
+        self._top_row.addStretch()
 
         self.status_badge = QLabel(" AUDITING ")
-        self.status_badge.setStyleSheet(
-            "background-color: #334155; color: #cbd5e1; padding: 4px 10px; border-radius: 12px; font-size: 11px; font-weight: bold;"
-        )
-        top_row.addWidget(self.status_badge)
-        layout.addLayout(top_row)
+        self._top_row.addWidget(self.status_badge)
+        self._main_layout.addLayout(self._top_row)
 
         self.tagline_lbl = QLabel(self.module["tagline"])
-        self.tagline_lbl.setStyleSheet(f"font-size: 13px; color: {COLOR_CYAN}; font-weight: 600; background: transparent;")
         self.tagline_lbl.setWordWrap(True)
-        layout.addWidget(self.tagline_lbl)
+        self._main_layout.addWidget(self.tagline_lbl)
 
         self.desc_lbl = QLabel(self.module["description"])
-        self.desc_lbl.setStyleSheet("font-size: 13.5px; color: #cbd5e1; line-height: 1.45; background: transparent;")
         self.desc_lbl.setWordWrap(True)
-        layout.addWidget(self.desc_lbl)
+        self._main_layout.addWidget(self.desc_lbl)
 
         path_box = QHBoxLayout()
         path_box.setSpacing(6)
-        path_icon = QLabel("📍")
-        path_icon.setStyleSheet("font-size: 11px; background: transparent;")
-        path_box.addWidget(path_icon)
+        self.path_icon = QLabel("📍")
+        path_box.addWidget(self.path_icon)
         install_path_str = self.module.get("install_path", "System / User Config")
         self.path_lbl = QLabel(f"Path: {install_path_str}")
-        self.path_lbl.setStyleSheet("font-size: 11.5px; color: #38bdf8; font-family: monospace; font-weight: 500; background: transparent;")
         self.path_lbl.setWordWrap(True)
         path_box.addWidget(self.path_lbl)
         path_box.addStretch()
-        layout.addLayout(path_box)
+        self._main_layout.addLayout(path_box)
 
         self.status_detail_lbl = QLabel("• Status: Inspecting system...")
-        self.status_detail_lbl.setStyleSheet("font-size: 12.5px; color: #94a3b8; font-style: italic; background: transparent;")
         self.status_detail_lbl.setWordWrap(True)
-        layout.addWidget(self.status_detail_lbl)
+        self._main_layout.addWidget(self.status_detail_lbl)
 
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.HLine)
         sep.setStyleSheet(f"background-color: {COLOR_BORDER}; max-height: 1px; margin-top: 4px; margin-bottom: 2px;")
-        layout.addWidget(sep)
+        self._main_layout.addWidget(sep)
 
         self.btn_row = QHBoxLayout()
         self.btn_row.setSpacing(8)
@@ -145,22 +129,6 @@ class ModuleCardWidget(QFrame):
         self.btn_status = QPushButton("🔍 Status")
         self.btn_status.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_status.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_status.setStyleSheet(f"""
-            QPushButton {{
-                background-color: rgba(255, 255, 255, 0.07);
-                border: 1px solid {COLOR_BORDER};
-                color: {COLOR_TEXT};
-                border-radius: 6px;
-                padding: 6px 14px;
-                font-size: 12.5px;
-                font-weight: 500;
-                outline: none;
-            }}
-            QPushButton:hover {{
-                background-color: rgba(255, 255, 255, 0.15);
-                border-color: {COLOR_ACCENT};
-            }}
-        """)
         self.btn_status.clicked.connect(lambda: self.action_triggered.emit(self.module["id"], "status"))
         self.btn_row.addWidget(self.btn_status)
 
@@ -168,7 +136,6 @@ class ModuleCardWidget(QFrame):
             self.btn_install = QPushButton("⬇ Install")
             self.btn_install.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             self.btn_install.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.btn_install.setStyleSheet(self._primary_btn_style())
             self.btn_install.clicked.connect(lambda: self.action_triggered.emit(self.module["id"], "install"))
             self.btn_row.addWidget(self.btn_install)
         else:
@@ -177,22 +144,6 @@ class ModuleCardWidget(QFrame):
         self.btn_launch = QPushButton("🚀 Open")
         self.btn_launch.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_launch.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_launch.setStyleSheet(f"""
-            QPushButton {{
-                background-color: rgba(6, 182, 212, 0.12);
-                border: 1px solid {COLOR_CYAN};
-                color: {COLOR_CYAN};
-                border-radius: 6px;
-                padding: 6px 14px;
-                font-size: 12.5px;
-                font-weight: 600;
-                outline: none;
-            }}
-            QPushButton:hover {{
-                background-color: rgba(6, 182, 212, 0.25);
-                color: #ffffff;
-            }}
-        """)
         self.btn_launch.clicked.connect(lambda: self.action_triggered.emit(self.module["id"], "launch"))
         self.btn_row.addWidget(self.btn_launch)
 
@@ -200,22 +151,6 @@ class ModuleCardWidget(QFrame):
             self.btn_stop = QPushButton("⏹ Stop")
             self.btn_stop.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             self.btn_stop.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.btn_stop.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: rgba(245, 158, 11, 0.12);
-                    border: 1px solid rgba(245, 158, 11, 0.4);
-                    color: {COLOR_YELLOW};
-                    border-radius: 6px;
-                    padding: 6px 14px;
-                    font-size: 12.5px;
-                    font-weight: 600;
-                    outline: none;
-                }}
-                QPushButton:hover {{
-                    background-color: rgba(245, 158, 11, 0.25);
-                    color: #ffffff;
-                }}
-            """)
             self.btn_stop.clicked.connect(lambda: self.action_triggered.emit(self.module["id"], "stop"))
             self.btn_stop.setVisible(False)
             self.btn_row.addWidget(self.btn_stop)
@@ -226,22 +161,6 @@ class ModuleCardWidget(QFrame):
             self.btn_uninstall = QPushButton("🗑 Uninstall")
             self.btn_uninstall.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             self.btn_uninstall.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.btn_uninstall.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: rgba(244, 63, 94, 0.12);
-                    border: 1px solid rgba(244, 63, 94, 0.35);
-                    color: #fb7185;
-                    border-radius: 6px;
-                    padding: 6px 14px;
-                    font-size: 12.5px;
-                    outline: none;
-                }}
-                QPushButton:hover {{
-                    background-color: rgba(244, 63, 94, 0.25);
-                    border-color: {COLOR_RED};
-                    color: #ffffff;
-                }}
-            """)
             self.btn_uninstall.clicked.connect(lambda: self.action_triggered.emit(self.module["id"], "uninstall"))
             self.btn_row.addWidget(self.btn_uninstall)
         else:
@@ -253,14 +172,118 @@ class ModuleCardWidget(QFrame):
         self.btn_info.setToolTip("Complete Module Specifications, Commands & Attribution")
         self.btn_info.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_info.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_info.clicked.connect(lambda: self.action_triggered.emit(self.module["id"], "info"))
+        self.btn_row.addWidget(self.btn_info)
+
+        self._main_layout.addLayout(self.btn_row)
+        for btn in self.findChildren(QPushButton):
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.apply_zoom(1.0)
+        self.update_card_style()
+
+    def apply_zoom(self, scale: float) -> None:
+        """Scale fonts, monogram icon badge, paddings, and action buttons smoothly."""
+        self._zoom_scale = max(1.0, scale)
+        s = self._zoom_scale
+
+        self._main_layout.setContentsMargins(round(16 * s), round(14 * s), round(16 * s), round(14 * s))
+        self._main_layout.setSpacing(round(7 * s))
+        self._top_row.setSpacing(round(10 * s))
+        self.btn_row.setSpacing(round(6 * s))
+
+        badge_px = round(44 * s)
+        self.badge_lbl.setFixedSize(badge_px, badge_px)
+        self.badge_lbl.setStyleSheet(build_badge_stylesheet(self._badge_color, self._badge_code, scale=s))
+
+        self.title_lbl.setStyleSheet(f"font-size: {round(16 * s)}px; font-weight: bold; color: {COLOR_TEXT}; background: transparent;")
+        self.category_lbl.setStyleSheet(
+            f"font-size: {round(11 * s)}px; color: {COLOR_MUTED}; text-transform: uppercase; font-weight: 700; letter-spacing: 0.8px; background: transparent;"
+        )
+        self.tagline_lbl.setStyleSheet(f"font-size: {round(13 * s)}px; color: {COLOR_CYAN}; font-weight: 600; background: transparent;")
+        self.desc_lbl.setStyleSheet(f"font-size: {round(13.5 * s)}px; color: #cbd5e1; line-height: 1.45; background: transparent;")
+        self.path_icon.setStyleSheet(f"font-size: {round(11 * s)}px; background: transparent;")
+        self.path_lbl.setStyleSheet(
+            f"font-size: {round(11.5 * s)}px; color: #38bdf8; font-family: monospace; font-weight: 500; background: transparent;"
+        )
+        self.status_detail_lbl.setStyleSheet(f"font-size: {round(12.5 * s)}px; color: #94a3b8; font-style: italic; background: transparent;")
+
+        pv = round(5 * s)
+        ph = round(10 * s)
+        f_btn = round(12 * s)
+        self.btn_status.setStyleSheet(f"""
+            QPushButton {{
+                background-color: rgba(255, 255, 255, 0.07);
+                border: 1px solid {COLOR_BORDER};
+                color: {COLOR_TEXT};
+                border-radius: 6px;
+                padding: {pv}px {ph}px;
+                font-size: {f_btn}px;
+                font-weight: 500;
+                outline: none;
+            }}
+            QPushButton:hover {{
+                background-color: rgba(255, 255, 255, 0.15);
+                border-color: {COLOR_ACCENT};
+            }}
+        """)
+        self.btn_launch.setStyleSheet(f"""
+            QPushButton {{
+                background-color: rgba(6, 182, 212, 0.12);
+                border: 1px solid {COLOR_CYAN};
+                color: {COLOR_CYAN};
+                border-radius: 6px;
+                padding: {pv}px {ph}px;
+                font-size: {f_btn}px;
+                font-weight: 600;
+                outline: none;
+            }}
+            QPushButton:hover {{
+                background-color: rgba(6, 182, 212, 0.25);
+                color: #ffffff;
+            }}
+        """)
+        if self.btn_stop:
+            self.btn_stop.setStyleSheet(f"""
+                QPushButton {{
+                    background-color: rgba(245, 158, 11, 0.12);
+                    border: 1px solid rgba(245, 158, 11, 0.4);
+                    color: {COLOR_YELLOW};
+                    border-radius: 6px;
+                    padding: {pv}px {ph}px;
+                    font-size: {f_btn}px;
+                    font-weight: 600;
+                    outline: none;
+                }}
+                QPushButton:hover {{
+                    background-color: rgba(245, 158, 11, 0.25);
+                    color: #ffffff;
+                }}
+            """)
+        if self.btn_uninstall:
+            self.btn_uninstall.setStyleSheet(f"""
+                QPushButton {{
+                    background-color: rgba(244, 63, 94, 0.12);
+                    border: 1px solid rgba(244, 63, 94, 0.35);
+                    color: #fb7185;
+                    border-radius: 6px;
+                    padding: {pv}px {ph}px;
+                    font-size: {f_btn}px;
+                    outline: none;
+                }}
+                QPushButton:hover {{
+                    background-color: rgba(244, 63, 94, 0.25);
+                    border-color: {COLOR_RED};
+                    color: #ffffff;
+                }}
+            """)
         self.btn_info.setStyleSheet(f"""
             QPushButton {{
                 background-color: transparent;
                 border: 1px solid {COLOR_BORDER};
                 border-radius: 6px;
-                padding: 6px 14px;
+                padding: {pv}px {ph}px;
                 color: {COLOR_MUTED};
-                font-size: 12px;
+                font-size: {round(12 * s)}px;
                 font-weight: 500;
                 outline: none;
             }}
@@ -270,16 +293,12 @@ class ModuleCardWidget(QFrame):
                 color: {COLOR_TEXT};
             }}
         """)
-        self.btn_info.clicked.connect(lambda: self.action_triggered.emit(self.module["id"], "info"))
-        self.btn_row.addWidget(self.btn_info)
+        self._apply_install_button_style()
+        self._apply_status_badge_style()
+        self.updateGeometry()
 
-        layout.addLayout(self.btn_row)
-        for btn in self.findChildren(QPushButton):
-            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.update_card_style()
-
-    @staticmethod
-    def _primary_btn_style() -> str:
+    def _primary_btn_style(self) -> str:
+        s = self._zoom_scale
         return f"""
             QPushButton {{
                 background-color: {COLOR_ACCENT};
@@ -287,8 +306,8 @@ class ModuleCardWidget(QFrame):
                 color: white;
                 font-weight: bold;
                 border-radius: 6px;
-                padding: 6px 14px;
-                font-size: 12.5px;
+                padding: {round(5 * s)}px {round(10 * s)}px;
+                font-size: {round(12 * s)}px;
                 outline: none;
             }}
             QPushButton:hover {{
@@ -297,16 +316,16 @@ class ModuleCardWidget(QFrame):
             }}
         """
 
-    @staticmethod
-    def _secondary_btn_style() -> str:
+    def _secondary_btn_style(self) -> str:
+        s = self._zoom_scale
         return f"""
             QPushButton {{
                 background-color: rgba(255, 255, 255, 0.06);
                 border: 1px solid {COLOR_BORDER};
                 color: {COLOR_TEXT};
                 border-radius: 6px;
-                padding: 6px 14px;
-                font-size: 12.5px;
+                padding: {round(5 * s)}px {round(10 * s)}px;
+                font-size: {round(12 * s)}px;
                 outline: none;
             }}
             QPushButton:hover {{
@@ -314,6 +333,31 @@ class ModuleCardWidget(QFrame):
                 border-color: {COLOR_ACCENT};
             }}
         """
+
+    def _apply_install_button_style(self) -> None:
+        if not self.btn_install:
+            return
+        if self.status in (STATUS_INSTALLED, STATUS_STOPPED):
+            self.btn_install.setStyleSheet(self._secondary_btn_style())
+        else:
+            self.btn_install.setStyleSheet(self._primary_btn_style())
+
+    def _apply_status_badge_style(self) -> None:
+        s = self._zoom_scale
+        pv = round(4 * s)
+        ph = round(10 * s)
+        f_sz = round(11 * s)
+        r_px = round(12 * s)
+        is_doctor = self.module.get("id") == "doctor"
+        if is_doctor or self.status == STATUS_INSTALLED:
+            style = f"background-color: rgba(16, 185, 129, 0.2); color: {COLOR_GREEN}; border: 1px solid {COLOR_GREEN};"
+        elif self.status == STATUS_STOPPED:
+            style = f"background-color: rgba(6, 182, 212, 0.15); color: {COLOR_CYAN}; border: 1px solid {COLOR_CYAN};"
+        elif self.status == STATUS_PARTIAL:
+            style = f"background-color: rgba(245, 158, 11, 0.2); color: {COLOR_YELLOW}; border: 1px solid {COLOR_YELLOW};"
+        else:
+            style = f"background-color: rgba(148, 163, 184, 0.15); color: {COLOR_MUTED}; border: 1px solid {COLOR_BORDER};"
+        self.status_badge.setStyleSheet(f"{style} padding: {pv}px {ph}px; border-radius: {r_px}px; font-size: {f_sz}px; font-weight: bold;")
 
     def update_status(self, status: str, detail_text: str) -> None:
         """Update card badge, button visibility/labels, and status summary string."""
@@ -325,12 +369,8 @@ class ModuleCardWidget(QFrame):
         if is_doctor or status == STATUS_INSTALLED:
             badge_text = " ✔ READY " if is_doctor else (" ✔ RUNNING " if self.module.get("stop_cmd") else " ✔ INSTALLED ")
             self.status_badge.setText(badge_text)
-            self.status_badge.setStyleSheet(
-                f"background-color: rgba(16, 185, 129, 0.2); color: {COLOR_GREEN}; border: 1px solid {COLOR_GREEN}; padding: 4px 10px; border-radius: 12px; font-size: 11px; font-weight: bold;"
-            )
             if self.btn_install:
                 self.btn_install.setText("⟳ Reinstall")
-                self.btn_install.setStyleSheet(self._secondary_btn_style())
             if self.btn_uninstall:
                 self.btn_uninstall.setVisible(True)
             if self.btn_launch:
@@ -340,12 +380,8 @@ class ModuleCardWidget(QFrame):
                 self.btn_stop.setVisible(True)
         elif status == STATUS_STOPPED:
             self.status_badge.setText(" ⏸ STOPPED ")
-            self.status_badge.setStyleSheet(
-                f"background-color: rgba(6, 182, 212, 0.15); color: {COLOR_CYAN}; border: 1px solid {COLOR_CYAN}; padding: 4px 10px; border-radius: 12px; font-size: 11px; font-weight: bold;"
-            )
             if self.btn_install:
                 self.btn_install.setText("⟳ Reinstall")
-                self.btn_install.setStyleSheet(self._secondary_btn_style())
             if self.btn_uninstall:
                 self.btn_uninstall.setVisible(True)
             if self.btn_launch:
@@ -355,12 +391,8 @@ class ModuleCardWidget(QFrame):
                 self.btn_stop.setVisible(False)
         elif status == STATUS_PARTIAL:
             self.status_badge.setText(" ⚠ PARTIAL ")
-            self.status_badge.setStyleSheet(
-                f"background-color: rgba(245, 158, 11, 0.2); color: {COLOR_YELLOW}; border: 1px solid {COLOR_YELLOW}; padding: 4px 10px; border-radius: 12px; font-size: 11px; font-weight: bold;"
-            )
             if self.btn_install:
                 self.btn_install.setText("⬇ Complete Install")
-                self.btn_install.setStyleSheet(self._primary_btn_style())
             if self.btn_uninstall:
                 self.btn_uninstall.setVisible(True)
             if self.btn_launch:
@@ -370,12 +402,8 @@ class ModuleCardWidget(QFrame):
                 self.btn_stop.setVisible(False)
         else:
             self.status_badge.setText(" ○ AVAILABLE ")
-            self.status_badge.setStyleSheet(
-                f"background-color: rgba(148, 163, 184, 0.15); color: {COLOR_MUTED}; border: 1px solid {COLOR_BORDER}; padding: 4px 10px; border-radius: 12px; font-size: 11px; font-weight: bold;"
-            )
             if self.btn_install:
                 self.btn_install.setText("⬇ Install")
-                self.btn_install.setStyleSheet(self._primary_btn_style())
             if self.btn_uninstall:
                 self.btn_uninstall.setVisible(False)
             if self.btn_launch:
@@ -386,6 +414,10 @@ class ModuleCardWidget(QFrame):
                     self.btn_launch.setVisible(False)
             if self.btn_stop:
                 self.btn_stop.setVisible(False)
+
+        self._apply_install_button_style()
+        self._apply_status_badge_style()
+        self.updateGeometry()
 
         for btn in self.findChildren(QPushButton):
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)

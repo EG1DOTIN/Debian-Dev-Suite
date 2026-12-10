@@ -439,6 +439,34 @@ elif [ -x "$CAPTURE_DIR/setup-capture.sh" ]; then
     check_result "INFO" "Setup-Capture" "Available in Setup-Capture/setup-capture.sh"
 fi
 
+# 21. Setup-Battery-Monitor
+BATMON_DIR="$SCRIPT_DIR/../Setup-Battery-Monitor"
+if pgrep -f "Setup-Battery-Monitor/main\.py.*--daemon|battery-monitor --daemon" >/dev/null 2>&1; then
+    check_result "PASS" "Setup-Battery-Monitor" "Active & Monitoring Low/Critical Battery Alerts"
+elif [ -x "$TARGET_HOME/.local/bin/battery-monitor" ] || [ -f "$TARGET_HOME/.config/battery-monitor/config.json" ]; then
+    check_result "INFO" "Setup-Battery-Monitor" "Configured (daemon stopped, start via: ./Setup-Battery-Monitor/setup-battery-monitor.sh --start)"
+elif [ -x "$BATMON_DIR/setup-battery-monitor.sh" ]; then
+    check_result "INFO" "Setup-Battery-Monitor" "Available in Setup-Battery-Monitor/setup-battery-monitor.sh"
+fi
+
+# 22. Setup-Drawing
+DRAWING_DIR="$SCRIPT_DIR/../Setup-Drawing"
+if command -v kolourpaint >/dev/null 2>&1 && command -v xournalpp >/dev/null 2>&1; then
+    check_result "PASS" "Setup-Drawing" "KolourPaint & Xournal++ installed (canvas drawing & PDF annotation)"
+elif command -v kolourpaint >/dev/null 2>&1 || command -v xournalpp >/dev/null 2>&1; then
+    check_result "INFO" "Setup-Drawing" "Partially installed (cd Setup-Drawing && sudo ./setup-drawing.sh --install)"
+elif [ -x "$DRAWING_DIR/setup-drawing.sh" ]; then
+    check_result "INFO" "Setup-Drawing" "Available in Setup-Drawing/setup-drawing.sh"
+fi
+
+# 23. Setup-Notes
+NOTES_DIR="$SCRIPT_DIR/../Setup-Notes"
+if [ -x "$TARGET_HOME/.local/bin/joplin" ] || command -v joplin >/dev/null 2>&1 || [ -x "$TARGET_HOME/.local/share/dev-setups/joplin-desktop/Joplin.AppImage" ] || command -v joplin-desktop >/dev/null 2>&1; then
+    check_result "PASS" "Setup-Notes" "Joplin local-first Markdown notebook installed (zero telemetry)"
+elif [ -x "$NOTES_DIR/setup-notes.sh" ]; then
+    check_result "INFO" "Setup-Notes" "Available in Setup-Notes/setup-notes.sh"
+fi
+
 # ---------------------------------------------------------------------------
 # Summary Dashboard
 # ---------------------------------------------------------------------------

@@ -4,9 +4,10 @@ and Qt stylesheet definitions for Debian Dev Suite Manager.
 """
 
 import getpass
+import json
 import os
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Any, Dict, Tuple
 
 # Dynamic Paths & Zero Hardcoding (src/constants.py -> Setup-GUI-Manager/ -> repo root)
 SCRIPT_DIR = Path(__file__).resolve().parent.parent
@@ -87,36 +88,140 @@ COLOR_MUTED = "#94a3b8"        # Slate 400
 COLOR_CONSOLE_BG = "#090d16"   # Deep Terminal Black
 
 
-# Monogram Developer Badges (Native Vector Colors - Zero Font Dependencies)
+# UI Zoom Scale Constraints (1.0 = baseline minimum size)
+ZOOM_MIN = 1.0
+ZOOM_MAX = 1.6
+ZOOM_STEP = 0.1
+
+GUI_PREFS_FILE = USER_HOME / ".config" / "debian-dev-suite" / "gui_manager.json"
+
+
+def _clamp_gui_prefs(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate and clamp persistent GUI Manager layout/zoom preferences."""
+    try:
+        z = float(raw.get("zoom_scale", ZOOM_MIN))
+    except (TypeError, ValueError):
+        z = ZOOM_MIN
+    zoom = round(max(ZOOM_MIN, min(ZOOM_MAX, z)), 1)
+
+    try:
+        compact_h = int(raw.get("compact_console_size", 190))
+    except (TypeError, ValueError):
+        compact_h = 190
+    compact_h = max(140, min(420, compact_h))
+
+    return {
+        "zoom_scale": zoom,
+        "console_visible": bool(raw.get("console_visible", True)),
+        "console_expanded": bool(raw.get("console_expanded", False)),
+        "compact_console_size": compact_h,
+        "is_maximized": bool(raw.get("is_maximized", False)),
+    }
+
+
+def load_gui_prefs(prefs_path: Path = GUI_PREFS_FILE) -> Dict[str, Any]:
+    """Load persisted zoom/console UI preferences safely from JSON."""
+    if not prefs_path.is_file():
+        return _clamp_gui_prefs({})
+    try:
+        raw = json.loads(prefs_path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            return _clamp_gui_prefs(raw)
+    except Exception:
+        pass
+    return _clamp_gui_prefs({})
+
+
+def save_gui_prefs(prefs: Dict[str, Any], prefs_path: Path = GUI_PREFS_FILE) -> bool:
+    """Persist zoom/console UI preferences atomically with 0600 permissions."""
+    clean = _clamp_gui_prefs(prefs)
+    try:
+        prefs_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = prefs_path.with_suffix(".json.tmp")
+        fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(clean, handle, indent=2)
+        os.chmod(str(tmp_path), 0o600)
+        os.replace(str(tmp_path), str(prefs_path))
+        return True
+    except Exception:
+        return False
+
+# Monogram Developer Badges (Native Vector Colors - High-Contrast Dark UI Palette)
+# Tuple: (2-3 char uppercase code, bright high-contrast accent hex)
 MODULE_BADGES: Dict[str, Tuple[str, str]] = {
     "doctor": ("DOC", "#38bdf8"),
-    "dev-tools": ("DEV", "#f59e0b"),
-    "tmux": ("TMX", "#10b981"),
-    "geany": ("IDE", "#a855f7"),
-    "md-viewer": ("MD", "#3b82f6"),
-    "config-sync": ("CFG", "#6366f1"),
-    "forgejo": ("GIT", "#f97316"),
-    "llama-cpp": ("LLM", "#ec4899"),
-    "llama-cpp-legacy": ("CPU", "#06b6d4"),
-    "librechat": ("CHAT", "#10b981"),
-    "gdrive": ("DRV", "#2563eb"),
-    "virtualbox": ("VM", "#d97706"),
-    "sync-time": ("RTC", "#0891b2"),
-    "brightness": ("DISP", "#eab308"),
-    "deep-sleep": ("PWR", "#6366f1"),
-    "hinglish": ("TYP", "#ea580c"),
-    "detailed-conkey": ("CNK", "#8b5cf6"),
-    "lowram-boost": ("RAM", "#10b981"),
-    "firewall-sandbox": ("FWL", "#f43f5e"),
-    "secrets": ("KEY", "#f59e0b"),
-    "capture": ("CAP", "#06b6d4"),
+    "dev-tools": ("DEV", "#fbbf24"),
+    "tmux": ("TMX", "#34d399"),
+    "geany": ("IDE", "#c084fc"),
+    "md-viewer": ("MD", "#60a5fa"),
+    "config-sync": ("CFG", "#818cf8"),
+    "forgejo": ("GIT", "#fb923c"),
+    "llama-cpp": ("LLM", "#f472b6"),
+    "llama-cpp-legacy": ("CPU", "#22d3ee"),
+    "librechat": ("CHT", "#34d399"),
+    "gdrive": ("DRV", "#60a5fa"),
+    "virtualbox": ("VM", "#fbbf24"),
+    "sync-time": ("RTC", "#22d3ee"),
+    "brightness": ("DSP", "#facc15"),
+    "deep-sleep": ("PWR", "#818cf8"),
+    "hinglish": ("TYP", "#fb923c"),
+    "detailed-conkey": ("CNK", "#a78bfa"),
+    "lowram-boost": ("RAM", "#34d399"),
+    "firewall-sandbox": ("FWL", "#fb7185"),
+    "secrets": ("KEY", "#fbbf24"),
+    "capture": ("CAP", "#22d3ee"),
+    "battery-monitor": ("BAT", "#34d399"),
+    "drawing": ("DRW", "#f472b6"),
+    "notes": ("NTE", "#60a5fa"),
 }
+
+
+def hex_to_rgb(hex_color: str) -> Tuple[int, int, int]:
+    """Convert #RRGGBB hex string into (R, G, B) integers safely."""
+    cleaned = hex_color.lstrip("#")
+    if len(cleaned) != 6:
+        return (56, 189, 248)
+    return (int(cleaned[0:2], 16), int(cleaned[2:4], 16), int(cleaned[4:6], 16))
+
+
+def build_badge_stylesheet(hex_color: str, code: str, scale: float = 1.0, radius: int = 10, border_px: float = 1.5) -> str:
+    """Build crisp Qt stylesheet using true rgba() channels (avoiding Qt #AARRGGBB hex ambiguity)."""
+    r, g, b = hex_to_rgb(hex_color)
+    base_font = 13.5 if len(code) <= 2 else (12.0 if len(code) == 3 else 10.5)
+    font_px = max(10, round(base_font * scale))
+    r_px = max(6, round(radius * scale))
+    return (
+        f"background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+        f"stop:0 rgba({r}, {g}, {b}, 0.24), stop:1 rgba({r}, {g}, {b}, 0.11)); "
+        f"color: rgb({min(255, r + 28)}, {min(255, g + 28)}, {min(255, b + 28)}); "
+        f"border: {border_px}px solid rgba({r}, {g}, {b}, 0.58); "
+        f"border-radius: {r_px}px; "
+        f"font-size: {font_px}px; "
+        f"font-weight: 800; "
+        f"letter-spacing: 0.4px; "
+        f"font-family: 'JetBrains Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace;"
+    )
 
 
 class ModernStyleSheet:
     """Central Qt Style Sheet (QSS) definitions for dark glassmorphic panels."""
 
-    MAIN_STYLE = f"""
+    @staticmethod
+    def build_style(scale: float = 1.0) -> str:
+        """Generate scalable Qt stylesheet preserving the dark Slate aesthetic at any UI zoom."""
+        s = max(ZOOM_MIN, scale)
+        f_base = round(13 * s)
+        f_btn = round(12 * s)
+        f_term = round(12 * s)
+        f_tab = round(12 * s)
+        pad_v = round(7 * s)
+        pad_h = round(12 * s)
+        b_pad_v = round(5 * s)
+        b_pad_h = round(12 * s)
+        tab_pv = round(8 * s)
+        tab_ph = round(16 * s)
+        return f"""
     QMainWindow {{
         background-color: {COLOR_BG};
     }}
@@ -124,7 +229,7 @@ class ModernStyleSheet:
     QWidget {{
         color: {COLOR_TEXT};
         font-family: 'Inter', 'Ubuntu', 'DejaVu Sans', 'Liberation Sans', -apple-system, sans-serif;
-        font-size: 13px;
+        font-size: {f_base}px;
     }}
 
     QLabel {{
@@ -163,9 +268,9 @@ class ModernStyleSheet:
         background-color: {COLOR_CARD};
         border: 1px solid {COLOR_BORDER};
         border-radius: 8px;
-        padding: 7px 12px;
+        padding: {pad_v}px {pad_h}px;
         color: {COLOR_TEXT};
-        font-size: 13px;
+        font-size: {f_base}px;
     }}
     QLineEdit:focus {{
         border: 1px solid {COLOR_ACCENT};
@@ -177,10 +282,10 @@ class ModernStyleSheet:
         background-color: rgba(255, 255, 255, 0.06);
         border: 1px solid {COLOR_BORDER};
         border-radius: 6px;
-        padding: 5px 12px;
+        padding: {b_pad_v}px {b_pad_h}px;
         color: {COLOR_TEXT};
         font-weight: 500;
-        font-size: 12px;
+        font-size: {f_btn}px;
     }}
     QPushButton:focus, QPushButton::focus {{
         outline: none;
@@ -192,6 +297,11 @@ class ModernStyleSheet:
     }}
     QPushButton:pressed {{
         background-color: rgba(255, 255, 255, 0.18);
+    }}
+    QPushButton:disabled {{
+        color: #64748b;
+        background-color: rgba(255, 255, 255, 0.02);
+        border-color: #1e293b;
     }}
 
     QPushButton.primary {{
@@ -248,7 +358,7 @@ class ModernStyleSheet:
         border-radius: 8px;
         color: #e2e8f0;
         font-family: 'JetBrains Mono', 'DejaVu Sans Mono', 'Noto Sans Mono', 'Liberation Mono', monospace;
-        font-size: 12px;
+        font-size: {f_term}px;
         line-height: 1.4;
         padding: 8px 10px;
     }}
@@ -271,10 +381,10 @@ class ModernStyleSheet:
         border-bottom: none;
         border-top-left-radius: 6px;
         border-top-right-radius: 6px;
-        padding: 8px 16px;
+        padding: {tab_pv}px {tab_ph}px;
         margin-right: 4px;
         font-weight: 600;
-        font-size: 12px;
+        font-size: {f_tab}px;
     }}
     QTabBar::tab:selected {{
         background-color: #1e293b;
@@ -293,14 +403,17 @@ class ModernStyleSheet:
         gridline-color: #1e293b;
         color: #f8fafc;
         selection-background-color: #0284c7;
-        font-size: 12px;
+        font-size: {f_tab}px;
     }}
     QHeaderView::section {{
         background-color: #1e293b;
         color: #cbd5e1;
         padding: 6px 10px;
         font-weight: 700;
-        font-size: 12px;
+        font-size: {f_tab}px;
         border: 1px solid #334155;
     }}
     """
+
+
+ModernStyleSheet.MAIN_STYLE = ModernStyleSheet.build_style(1.0)
