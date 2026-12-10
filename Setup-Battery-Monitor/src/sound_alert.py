@@ -55,8 +55,25 @@ class SoundAlertEngine:
     """Generates default chimes, plays audio alerts cleanly, and sends desktop notifications."""
 
     @staticmethod
-    def ensure_default_sounds(sounds_dir: Path = SOUNDS_DIR) -> Tuple[Path, Path]:
-        """Ensure built-in offline low & critical WAV chime files exist on disk."""
+    def ensure_power_sound(sounds_dir: Path = SOUNDS_DIR) -> Path:
+        """Ensure built-in offline AC charger connected chime WAV exists on disk."""
+        power_wav = sounds_dir / "power_connected.wav"
+        if not power_wav.is_file():
+            _write_tone_wav(
+                power_wav,
+                [
+                    (523.25, 0.09, 0.50),  # C5 warm chime start
+                    (0.0, 0.02, 0.0),
+                    (659.25, 0.09, 0.55),  # E5 ascending
+                    (0.0, 0.02, 0.0),
+                    (783.99, 0.18, 0.65),  # G5 resolved triad
+                ],
+            )
+        return power_wav
+
+    @classmethod
+    def ensure_default_sounds(cls, sounds_dir: Path = SOUNDS_DIR) -> Tuple[Path, Path]:
+        """Ensure built-in offline low, critical, and power-connected WAV chime files exist."""
         low_wav = sounds_dir / "low_alert.wav"
         crit_wav = sounds_dir / "critical_alert.wav"
 
@@ -80,6 +97,7 @@ class SoundAlertEngine:
                     (1046.5, 0.24, 0.90),  # C6 urgent pulse 3
                 ],
             )
+        cls.ensure_power_sound(sounds_dir)
         return low_wav, crit_wav
 
     @classmethod
@@ -89,6 +107,10 @@ class SoundAlertEngine:
             candidate = Path(custom_path).expanduser()
             if candidate.is_file():
                 return candidate
+        if level == "power":
+            power_wav = cls.ensure_power_sound()
+            if power_wav.is_file():
+                return power_wav
         low_wav, crit_wav = cls.ensure_default_sounds()
         built_in = crit_wav if level == "critical" else low_wav
         if built_in.is_file():
@@ -134,11 +156,11 @@ class SoundAlertEngine:
         return True
 
     @staticmethod
-    def notify(title: str, body: str, urgency: str = "normal") -> bool:
+    def notify(title: str, body: str, urgency: str = "normal", icon_name: Optional[str] = None) -> bool:
         """Send an offline desktop notification via notify-send if available."""
         if not shutil.which("notify-send"):
             return False
-        icon = "battery-caution" if urgency == "critical" else "battery-low"
+        icon = icon_name or ("battery-caution" if urgency == "critical" else "battery-low")
         try:
             res = subprocess.run(
                 ["notify-send", "-u", urgency, "-i", icon, "-a", "Battery Monitor", title, body],

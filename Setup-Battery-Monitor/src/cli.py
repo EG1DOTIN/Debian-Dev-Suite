@@ -24,7 +24,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--summary", action="store_true", help="Print one-line battery, threshold, and TLP summary")
     parser.add_argument("--status", "-s", action="store_true", help="Print live battery, TLP, and alert threshold JSON")
     parser.add_argument("--gui", "-g", action="store_true", help="Open PySide6 Threshold & Sound Customization GUI")
-    parser.add_argument("--test-sound", choices=["low", "critical"], help="Play test alert chime and notification")
+    parser.add_argument("--test-sound", choices=["low", "critical", "power"], help="Play test alert chime and notification")
     parser.add_argument("--low", type=int, metavar="PCT", help="Set low-battery alert threshold %% (e.g. 20 or 25)")
     parser.add_argument("--critical", type=int, metavar="PCT", help="Set critical-battery alarm threshold %% (e.g. 10)")
     parser.add_argument("--interval", type=int, metavar="SEC", help="Polling interval in seconds (default: 30)")
@@ -34,6 +34,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--volume", type=int, metavar="PCT", help="Alert sound volume percentage (10-100)")
     parser.add_argument("--low-sound", type=str, metavar="PATH", help="Custom audio file path for low alert ('' resets)")
     parser.add_argument("--critical-sound", type=str, metavar="PATH", help="Custom audio file path for critical alert ('' resets)")
+    parser.add_argument("--power-sound", type=str, metavar="PATH", help="Custom audio file path when charger plugs in ('' resets)")
+    parser.add_argument("--power-chime", choices=["on", "off"], help="Enable or disable chime when AC charger connects")
     parser.add_argument("--sound", choices=["on", "off"], help="Enable or mute sound chimes")
     parser.add_argument("--notify", choices=["on", "off"], help="Enable or disable desktop notifications")
     parser.add_argument("--reset-defaults", action="store_true", help="Reset all alert settings to factory defaults")
@@ -82,6 +84,12 @@ def apply_cli_updates(args: argparse.Namespace) -> bool:
     if args.critical_sound is not None:
         cfg.critical_sound_path = args.critical_sound
         changed = True
+    if args.power_sound is not None:
+        cfg.power_sound_path = args.power_sound
+        changed = True
+    if args.power_chime is not None:
+        cfg.enable_power_connected_sound = args.power_chime == "on"
+        changed = True
     if args.sound is not None:
         cfg.enable_sound = args.sound == "on"
         changed = True
@@ -105,15 +113,20 @@ def run_cli(args: argparse.Namespace, gui_launcher: Optional[object] = None) -> 
 
     if args.test_sound:
         cfg = ConfigManager.load()
-        custom = cfg.critical_sound_path if args.test_sound == "critical" else cfg.low_sound_path
-        rings = cfg.critical_ring_count if args.test_sound == "critical" else 1
-        urgency = "critical" if args.test_sound == "critical" else "normal"
+        if args.test_sound == "critical":
+            custom, rings, urgency, icon_name = cfg.critical_sound_path, cfg.critical_ring_count, "critical", None
+            title = "Test Battery Critical Alert"
+            body = f"Sample critical alert trigger (Low={cfg.low_threshold}%, Critical={cfg.critical_threshold}%)."
+        elif args.test_sound == "power":
+            custom, rings, urgency, icon_name = cfg.power_sound_path, 1, "low", "battery-good-charging"
+            title = "Test AC Power Connected Chime"
+            body = "Sample chime when AC charger is plugged in (power on)."
+        else:
+            custom, rings, urgency, icon_name = cfg.low_sound_path, 1, "normal", None
+            title = "Test Battery Low Alert"
+            body = f"Sample low alert trigger (Low={cfg.low_threshold}%, Critical={cfg.critical_threshold}%)."
         sound_file = SoundAlertEngine.resolve_sound_file(args.test_sound, custom_path=custom)
-        SoundAlertEngine.notify(
-            f"Test Battery {args.test_sound.title()} Alert",
-            f"Sample {args.test_sound} alert trigger (Low={cfg.low_threshold}%, Critical={cfg.critical_threshold}%).",
-            urgency=urgency,
-        )
+        SoundAlertEngine.notify(title, body, urgency=urgency, icon_name=icon_name)
         ok = bool(sound_file and SoundAlertEngine.play_file(sound_file, volume_percent=cfg.volume_percent, rings=rings))
         print(f"[{'✓' if ok else '!'}] Played '{args.test_sound}' alert sound: {sound_file}")
         return
@@ -143,6 +156,6 @@ def run_cli(args: argparse.Namespace, gui_launcher: Optional[object] = None) -> 
         cfg = ConfigManager.load()
         print(
             f"Battery: {snap.capacity}% ({snap.state}) | "
-            f"Alerts: Low <= {cfg.low_threshold}%, Critical <= {cfg.critical_threshold}% | "
-            f"TLP: {snap.tlp_summary}"
+            f"Alerts: Low <= {cfg.low_threshold}%, Critical <= {cfg.critical_threshold}%, "
+            f"Charger Chime: {'ON' if cfg.enable_power_connected_sound else 'OFF'} | TLP: {snap.tlp_summary}"
         )

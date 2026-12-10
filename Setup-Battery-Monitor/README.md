@@ -8,7 +8,8 @@
 ## 1. Key Features & Architecture
 
 - **Custom Thresholds (`--low` / `--critical`)**: Independently configure when the gentle **Low Warning** chime fires (default `20%`, easily set to `25%` or any range `5%–60%`) and when the urgent **Critical Alarm** triggers (default `10%`, configurable `2%–40%`).
-- **Offline Synthesized + Custom Audio**: Includes two built-in locally generated WAV tones (`low_alert.wav`, `critical_alert.wav`) requiring zero extra downloads, or browse any custom `.wav`, `.oga`, `.ogg`, or `.mp3` file.
+- **Offline Synthesized + Custom Audio**: Includes built-in locally generated WAV tones (`low_alert.wav`, `critical_alert.wav`, and upbeat `power_connected.wav`) requiring zero extra downloads, or browse any custom `.wav`, `.oga`, `.ogg`, or `.mp3` file.
+- **AC Charger Plug-In Sound (`<= 1s`)**: Immediately chimes with an ascending chime + optional notification when AC power connects (`AC On-Line`), pairing acoustic feedback with Conky's AC indicator (`--power-chime on|off`, `--power-sound`).
 - **Universal Linux Audio Backends**: Automatically plays via `paplay` (PulseAudio / PipeWire-Pulse), `pw-play` (PipeWire native), `aplay` (ALSA for minimal antiX / MX Linux), `canberra-gtk-play`, or `ffplay`.
 - **Smart Hysteresis & Cooldowns**: Fires only while `Discharging` (never while `Charging` or `Full`), resets automatically when plugged in, and repeats critical alarms every `60s` until power is restored.
 - **TLP Power Integration**: Detects and summarizes `tlp` / `tlp-stat` alongside kernel `/sys/class/power_supply/BAT*` capacity and discharge wattage, and optionally installs `tlp` during `--install`. Pair with **[Setup-Deep-Sleep](../Setup-Deep-Sleep/README.md)** for full S3 kernel deep-sleep + TLP battery tuning.
@@ -63,8 +64,10 @@ chmod +x setup-battery-monitor.sh main.py
 ### Service, Autostart & Diagnostic Controls
 ```bash
 ./setup-battery-monitor.sh --status            # Rootless health, battery & TLP check
-./setup-battery-monitor.sh --test-sound low    # Test low battery sound & notification
+./setup-battery-monitor.sh --test-sound low      # Test low battery sound & notification
 ./setup-battery-monitor.sh --test-sound critical # Test urgent critical alarm
+./setup-battery-monitor.sh --test-sound power    # Test AC charger plug-in sound chime
+./setup-battery-monitor.sh --power-chime off     # Mute charger plug-in chime if desired
 ./setup-battery-monitor.sh --start             # Start background daemon
 ./setup-battery-monitor.sh --stop              # Stop background daemon
 ./setup-battery-monitor.sh --autostart off     # Switch to Manual Start Only
@@ -81,9 +84,9 @@ chmod +x setup-battery-monitor.sh main.py
 |---|---|---|
 | `main.py` | `main()`, `_lazy_gui()` | Entrypoint dispatching background daemon, CLI commands, or lazy-loading PySide6 `--gui`. |
 | `src/config.py` | `BatteryConfig`, `ConfigManager`, `ensure_xdg_runtime_dir()` | Defines thresholds (`low_threshold=20`, `critical_threshold=10`), bounds clamping (`clamped()`), and atomic `0600` JSON storage. |
-| `src/battery_reader.py` | `BatteryStatus`, `BatteryReader.read()`, `BatteryReader.query_tlp_summary()` | Scans `/sys/class/power_supply/` (`BAT*` + `Mains` AC) and queries `tlp-stat -s` when installed. |
-| `src/sound_alert.py` | `SoundAlertEngine`, `_write_tone_wav()` | Synthesizes 16-bit PCM `.wav` chimes offline and plays via `paplay`/`pw-play`/`aplay`/`canberra-gtk-play`/`ffplay`, plus `notify-send`. |
-| `src/monitor.py` | `BatteryMonitorDaemon.evaluate_once()`, `run_forever()` | Stateful hysteresis and cooldown loop distinguishing `low-alert`, `low-cooldown`, `critical-alert`, `critical-cooldown`, and `charging`. |
+| `src/battery_reader.py` | `BatteryStatus`, `BatteryReader.read()`, `read_ac_online_fast()`, `query_tlp_summary()` | Scans `/sys/class/power_supply/` (`BAT*` + `Mains` AC), fast 1s AC edge probe, and `tlp-stat -s` telemetry. |
+| `src/sound_alert.py` | `SoundAlertEngine`, `_write_tone_wav()`, `ensure_power_sound()` | Synthesizes offline 16-bit PCM `.wav` chimes (low, critical, power-connected) and plays via `paplay`/`pw-play`/`aplay`/`canberra-gtk-play`/`ffplay`, plus `notify-send`. |
+| `src/monitor.py` | `BatteryMonitorDaemon.evaluate_once()`, `_trigger_power_connected()`, `run_forever()` | Stateful hysteresis loop distinguishing `ac-connected`, `charging`, `low-alert`, `low-cooldown`, `critical-alert`, and `critical-cooldown`. |
 | `src/cli.py` | `build_parser()`, `apply_cli_updates()`, `run_cli()` | Parses and applies threshold, timing, audio, test, status JSON, and daemon flags. |
 | `src/gui.py` | `launch_gui()`, `BatteryAlertWindow` | PySide6 window showing live battery/TLP telemetry, threshold spinboxes, audio picker dialogs, and preview buttons. |
 

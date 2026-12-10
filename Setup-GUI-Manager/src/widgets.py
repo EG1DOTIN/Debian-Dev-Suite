@@ -295,6 +295,7 @@ class ModuleCardWidget(QFrame):
         """)
         self._apply_install_button_style()
         self._apply_status_badge_style()
+        self.updateGeometry()
 
     def _primary_btn_style(self) -> str:
         s = self._zoom_scale
@@ -416,6 +417,7 @@ class ModuleCardWidget(QFrame):
 
         self._apply_install_button_style()
         self._apply_status_badge_style()
+        self.updateGeometry()
 
         for btn in self.findChildren(QPushButton):
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)

@@ -20,12 +20,13 @@ class BatteryMonitorDaemon:
         self._last_low_alert_ts: float = 0.0
         self._last_critical_alert_ts: float = 0.0
         self._low_notified_this_cycle: bool = False
+        self._prev_ac_online: Optional[bool] = None
 
     def evaluate_once(self, status: Optional[BatteryStatus] = None, now: Optional[float] = None) -> str:
         """
-        Inspect current battery snapshot and trigger Low or Critical alerts as needed.
-        Returns one of: 'no-battery', 'charging', 'ok', 'low-alert', 'low-cooldown',
-        'critical-alert', 'critical-cooldown'.
+        Inspect current battery snapshot and trigger Low, Critical, or AC-Connected alerts.
+        Returns one of: 'no-battery', 'ac-connected', 'charging', 'ok', 'low-alert',
+        'low-cooldown', 'critical-alert', 'critical-cooldown'.
         """
         self.config = ConfigManager.load()
         snap = status or BatteryReader.read()
@@ -34,11 +35,17 @@ class BatteryMonitorDaemon:
         if not snap.has_battery or snap.capacity is None:
             return "no-battery"
 
+        just_plugged_in = (self._prev_ac_online is False) and snap.ac_online
+        self._prev_ac_online = snap.ac_online
+
         # Reset cycle memory immediately when charger is connected or state leaves Discharging
         if snap.state != "Discharging" or snap.ac_online:
             self._low_notified_this_cycle = False
             self._last_low_alert_ts = 0.0
             self._last_critical_alert_ts = 0.0
+            if just_plugged_in:
+                self._trigger_power_connected(snap.capacity)
+                return "ac-connected"
             return "charging"
 
         cap = snap.capacity
@@ -96,8 +103,24 @@ class BatteryMonitorDaemon:
             if sound_file:
                 SoundAlertEngine.play_file(sound_file, volume_percent=self.config.volume_percent, rings=rings)
 
+    def _trigger_power_connected(self, capacity: Optional[int]) -> None:
+        """Play pleasant chime and optional desktop notification when AC power connects."""
+        pct_text = f" ({capacity}%)" if capacity is not None else ""
+        if self.config.enable_notifications and self.config.enable_power_connected_sound:
+            SoundAlertEngine.notify(
+                f"AC Power Connected{pct_text}",
+                "Charger plugged in — battery charging.",
+                urgency="low",
+                icon_name="battery-good-charging",
+            )
+
+        if self.config.enable_sound and self.config.enable_power_connected_sound:
+            sound_file = SoundAlertEngine.resolve_sound_file("power", custom_path=self.config.power_sound_path)
+            if sound_file:
+                SoundAlertEngine.play_file(sound_file, volume_percent=self.config.volume_percent, rings=1)
+
     def run_forever(self) -> None:
-        """Run periodic battery polling loop cleanly until SIGINT/SIGTERM."""
+        """Run periodic battery polling loop with 1-second AC plug-in edge detection."""
         def _stop_handler(_signum, _frame):
             self._running = False
 
@@ -115,3 +138,6 @@ class BatteryMonitorDaemon:
                 if not self._running:
                     break
                 time.sleep(1)
+                ac_now = BatteryReader.read_ac_online_fast()
+                if ac_now is not None and self._prev_ac_online is not None and ac_now != self._prev_ac_online:
+                    break

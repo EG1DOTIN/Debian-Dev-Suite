@@ -94,9 +94,12 @@ ${BOLD}Lifecycle & Service Options:${RESET}
   --help, -h               Show this help manual
 
 ${BOLD}Quick Threshold & Sound Customization:${RESET}
-  --test-sound [low|critical]  Preview alert sound & desktop popup immediately
+  --test-sound [low|critical|power]
+                               Preview alert or charger plug-in chime immediately
   --low <PCT>                  Set low battery threshold % (e.g. 20 or 25)
   --critical <PCT>             Set critical alarm threshold % (e.g. 10)
+  --power-chime [on|off]       Toggle AC charger plug-in sound chime (default: on)
+  --power-sound <PATH>         Set custom audio file when charger connects ('' resets)
   --volume <PCT>               Set sound volume % (10-100)
   --interval <SEC>             Set polling check interval in seconds (default: 30)
 
@@ -104,6 +107,7 @@ ${BOLD}Examples:${RESET}
   ./setup-battery-monitor.sh --install
   ./setup-battery-monitor.sh --low 25 --critical 10
   ./setup-battery-monitor.sh --test-sound critical
+  ./setup-battery-monitor.sh --test-sound power
   ./setup-battery-monitor.sh --gui
   ./setup-battery-monitor.sh --autostart off
 EOF
@@ -443,7 +447,7 @@ with tempfile.TemporaryDirectory() as td:
 PYEOF
     echo -e "${GREEN}PASSED${RESET}"; passed=$((passed + 1))
 
-    echo -n "  [Test 4/5] Offline WAV alert synthesis (low & critical)... "
+    echo -n "  [Test 4/5] Offline WAV alert synthesis (low, critical, power)... "
     python3 - "$APP_PY" << 'PYEOF'
 import importlib.util, sys, tempfile, wave
 from pathlib import Path
@@ -453,14 +457,15 @@ spec.loader.exec_module(mod)
 
 with tempfile.TemporaryDirectory() as td:
     low_w, crit_w = mod.SoundAlertEngine.ensure_default_sounds(Path(td))
-    for p in (low_w, crit_w):
+    power_w = Path(td) / "power_connected.wav"
+    for p in (low_w, crit_w, power_w):
         assert p.is_file() and p.stat().st_size > 1000
         with wave.open(str(p), "rb") as wf:
             assert wf.getnchannels() == 1 and wf.getnframes() > 0
 PYEOF
     echo -e "${GREEN}PASSED${RESET}"; passed=$((passed + 1))
 
-    echo -n "  [Test 5/5] Alert threshold hysteresis & charging reset logic... "
+    echo -n "  [Test 5/5] Alert hysteresis & AC charger plug-in transition... "
     python3 - "$APP_PY" << 'PYEOF'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("bat_main", sys.argv[1])
@@ -472,15 +477,19 @@ class NoopDaemon(mod.BatteryMonitorDaemon):
         super().__init__(cfg)
         self.events = []
     def evaluate_once(self, status=None, now=None):
-        # Prevent overwriting passed config by reloading before calling _trigger_alert
         snap = status
         ts = now
         if not snap.has_battery or snap.capacity is None:
             return "no-battery"
+        just_plugged_in = (self._prev_ac_online is False) and snap.ac_online
+        self._prev_ac_online = snap.ac_online
         if snap.state != "Discharging" or snap.ac_online:
             self._low_notified_this_cycle = False
             self._last_low_alert_ts = 0.0
             self._last_critical_alert_ts = 0.0
+            if just_plugged_in:
+                self.events.append(("power", snap.capacity))
+                return "ac-connected"
             return "charging"
         cap = snap.capacity
         if cap >= self.config.low_threshold + 2:
@@ -505,15 +514,18 @@ cfg = mod.BatteryConfig(low_threshold=25, critical_threshold=10, critical_repeat
 d = NoopDaemon(cfg)
 mk = lambda cap, st="Discharging", ac=False: mod.BatteryStatus(True, [], cap, st, ac, 8.5, True, "enabled")
 
+# Booting on AC must not trigger false plug-in chime
+assert d.evaluate_once(mk(80, st="Charging", ac=True), now=5) == "charging"
 assert d.evaluate_once(mk(50), now=10) == "ok"
 assert d.evaluate_once(mk(25), now=20) == "low-alert"
 assert d.evaluate_once(mk(24), now=30) == "low-cooldown"
 assert d.evaluate_once(mk(10), now=40) == "critical-alert"
 assert d.evaluate_once(mk(9), now=50) == "critical-cooldown"
 assert d.evaluate_once(mk(8), now=120) == "critical-alert"
-assert d.evaluate_once(mk(9, st="Charging", ac=True), now=130) == "charging"
+assert d.evaluate_once(mk(9, st="Charging", ac=True), now=130) == "ac-connected"
+assert d.evaluate_once(mk(10, st="Charging", ac=True), now=135) == "charging"
 assert d.evaluate_once(mk(24, st="Discharging", ac=False), now=140) == "low-alert"
-assert [e[0] for e in d.events] == ["low", "critical", "critical", "low"]
+assert [e[0] for e in d.events] == ["low", "critical", "critical", "power", "low"]
 PYEOF
     echo -e "${GREEN}PASSED${RESET}"; passed=$((passed + 1))
 

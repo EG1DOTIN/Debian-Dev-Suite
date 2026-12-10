@@ -174,8 +174,8 @@ def build_battery_window():
             self.setWindowTitle("Battery Low & Critical Alert — Settings")
             if not app_icon.isNull():
                 self.setWindowIcon(app_icon)
-            self.setMinimumSize(640, 680)
-            self.resize(690, 820)
+            self.setMinimumSize(640, 720)
+            self.resize(740, 880)
             self.cfg = ConfigManager.load()
             self._build_ui()
             self._refresh_battery_banner()
@@ -284,12 +284,15 @@ def build_battery_window():
             s_layout.setSpacing(7)
 
             toggles_row = QHBoxLayout()
-            toggles_row.setSpacing(18)
-            self.chk_sound = QCheckBox("Enable Acoustic Sound Alert")
+            toggles_row.setSpacing(14)
+            self.chk_sound = QCheckBox("Enable Acoustic Sound")
             self.chk_sound.setChecked(self.cfg.enable_sound)
-            self.chk_notify = QCheckBox("Enable Desktop Popup (notify-send)")
+            self.chk_power_chime = QCheckBox("Charger Plug-In Sound")
+            self.chk_power_chime.setChecked(self.cfg.enable_power_connected_sound)
+            self.chk_notify = QCheckBox("Desktop Popup (notify-send)")
             self.chk_notify.setChecked(self.cfg.enable_notifications)
             toggles_row.addWidget(self.chk_sound)
+            toggles_row.addWidget(self.chk_power_chime)
             toggles_row.addWidget(self.chk_notify)
             toggles_row.addStretch()
             s_layout.addLayout(toggles_row)
@@ -311,6 +314,7 @@ def build_battery_window():
             for key, label, current_val in (
                 ("low", "Custom Low Alert Audio (blank = built-in chime):", self.cfg.low_sound_path),
                 ("critical", "Custom Critical Alarm Audio (blank = urgent beep):", self.cfg.critical_sound_path),
+                ("power", "Custom Charger Plug-In Audio (blank = power chime):", self.cfg.power_sound_path),
             ):
                 s_layout.addWidget(QLabel(label))
 
@@ -343,14 +347,18 @@ def build_battery_window():
 
             # Action Footer (crisp ASCII/Unicode icons supported on all fonts)
             footer = QHBoxLayout()
-            footer.setSpacing(10)
-            btn_test_low = QPushButton("▶ Test Low Alert")
+            footer.setSpacing(8)
+            btn_test_low = QPushButton("▶ Test Low")
             btn_test_low.setMinimumHeight(36)
             btn_test_low.clicked.connect(lambda: self._test_alert("low"))
 
-            btn_test_crit = QPushButton("▲ Test Critical Alarm")
+            btn_test_crit = QPushButton("▲ Test Critical")
             btn_test_crit.setMinimumHeight(36)
             btn_test_crit.clicked.connect(lambda: self._test_alert("critical"))
+
+            btn_test_power = QPushButton("⚡ Test Charger")
+            btn_test_power.setMinimumHeight(36)
+            btn_test_power.clicked.connect(lambda: self._test_alert("power"))
 
             btn_reset = QPushButton("↺ Defaults")
             btn_reset.setMinimumHeight(36)
@@ -363,6 +371,7 @@ def build_battery_window():
 
             footer.addWidget(btn_test_low)
             footer.addWidget(btn_test_crit)
+            footer.addWidget(btn_test_power)
             footer.addStretch()
             footer.addWidget(btn_reset)
             footer.addWidget(btn_save)
@@ -400,9 +409,11 @@ def build_battery_window():
             self.spin_rings.setValue(cfg.critical_ring_count)
             self.slider_vol.setValue(cfg.volume_percent)
             self.chk_sound.setChecked(cfg.enable_sound)
+            self.chk_power_chime.setChecked(cfg.enable_power_connected_sound)
             self.chk_notify.setChecked(cfg.enable_notifications)
             self._sound_edits["low"].setText(cfg.low_sound_path)
             self._sound_edits["critical"].setText(cfg.critical_sound_path)
+            self._sound_edits["power"].setText(cfg.power_sound_path)
 
         def _reset_defaults(self) -> None:
             self._apply_config_to_widgets(BatteryConfig())
@@ -418,22 +429,29 @@ def build_battery_window():
                 volume_percent=self.slider_vol.value(),
                 enable_notifications=self.chk_notify.isChecked(),
                 enable_sound=self.chk_sound.isChecked(),
+                enable_power_connected_sound=self.chk_power_chime.isChecked(),
                 low_sound_path=self._sound_edits["low"].text(),
                 critical_sound_path=self._sound_edits["critical"].text(),
+                power_sound_path=self._sound_edits["power"].text(),
             ).clamped()
 
         def _test_alert(self, level: str) -> None:
             cfg = self._collect_config()
-            custom = cfg.critical_sound_path if level == "critical" else cfg.low_sound_path
-            rings = cfg.critical_ring_count if level == "critical" else 1
-            urgency = "critical" if level == "critical" else "normal"
+            if level == "critical":
+                custom, rings, urgency, icon_name = cfg.critical_sound_path, cfg.critical_ring_count, "critical", None
+                title = "Test Battery Critical Alert"
+                body = f"Preview alert (Low <= {cfg.low_threshold}%, Critical <= {cfg.critical_threshold}%)."
+            elif level == "power":
+                custom, rings, urgency, icon_name = cfg.power_sound_path, 1, "low", "battery-good-charging"
+                title = "Test AC Power Connected Chime"
+                body = "Sample charger plug-in chime (AC On-Line)."
+            else:
+                custom, rings, urgency, icon_name = cfg.low_sound_path, 1, "normal", None
+                title = "Test Battery Low Alert"
+                body = f"Preview alert (Low <= {cfg.low_threshold}%, Critical <= {cfg.critical_threshold}%)."
             sound_file = SoundAlertEngine.resolve_sound_file(level, custom_path=custom)
             if cfg.enable_notifications:
-                SoundAlertEngine.notify(
-                    f"Test Battery {level.title()} Alert",
-                    f"Preview alert (Low <= {cfg.low_threshold}%, Critical <= {cfg.critical_threshold}%).",
-                    urgency=urgency,
-                )
+                SoundAlertEngine.notify(title, body, urgency=urgency, icon_name=icon_name)
             if sound_file:
                 SoundAlertEngine.play_file(sound_file, volume_percent=cfg.volume_percent, rings=rings)
 

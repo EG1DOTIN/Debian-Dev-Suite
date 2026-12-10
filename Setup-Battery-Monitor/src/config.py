@@ -38,8 +38,10 @@ class BatteryConfig:
     volume_percent: int = 85
     enable_notifications: bool = True
     enable_sound: bool = True
+    enable_power_connected_sound: bool = True
     low_sound_path: str = ""
     critical_sound_path: str = ""
+    power_sound_path: str = ""
 
     def clamped(self) -> "BatteryConfig":
         """Normalize thresholds and intervals into safe, coherent ranges."""
@@ -58,10 +60,12 @@ class BatteryConfig:
             critical_repeat_sec=crit_rep,
             critical_ring_count=rings,
             volume_percent=vol,
-            enable_notifications=self.enable_notifications,
-            enable_sound=self.enable_sound,
+            enable_notifications=bool(self.enable_notifications),
+            enable_sound=bool(self.enable_sound),
+            enable_power_connected_sound=bool(self.enable_power_connected_sound),
             low_sound_path=(self.low_sound_path or "").strip(),
             critical_sound_path=(self.critical_sound_path or "").strip(),
+            power_sound_path=(self.power_sound_path or "").strip(),
         )
 
 

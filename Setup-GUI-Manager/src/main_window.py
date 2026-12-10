@@ -542,6 +542,8 @@ class MainWindow(QMainWindow):
         self.grid_layout.setSpacing(round(14 * s))
         for card in self.module_cards.values():
             card.apply_zoom(s)
+        self.grid_layout.invalidate()
+        self.grid_container.updateGeometry()
 
     def _update_top_console_btn_style(self) -> None:
         s = self.zoom_scale
@@ -591,40 +593,45 @@ class MainWindow(QMainWindow):
         self.set_zoom(ZOOM_MIN)
 
     def set_zoom(self, scale: float) -> None:
-        """Apply scaled UI dimensions, fonts, badges, and window bounds safely."""
+        """Scale internal UI elements cleanly without jumping or corrupting X11/Wayland window frames."""
         clamped = round(max(ZOOM_MIN, min(ZOOM_MAX, scale)), 1)
         if abs(clamped - self.zoom_scale) < 1e-6:
             return
         self.zoom_scale = clamped
-        self.apply_styles()
 
-        # Respect screen bounds so zoomed minimum size never pushes controls off-screen
-        screen = self.screen() or QApplication.primaryScreen()
-        avail_w, avail_h = 1920, 1080
-        if screen:
-            geo = screen.availableGeometry()
-            avail_w, avail_h = max(920, geo.width()), max(640, geo.height())
+        # Prevent partial/ghost X11 frame repaints while rescaling all widgets in place
+        self.setUpdatesEnabled(False)
+        try:
+            self.apply_styles()
+            self.reflow_grid(force=True)
+        finally:
+            self.setUpdatesEnabled(True)
 
-        min_w = min(round(self._base_min_width * clamped), int(avail_w * 0.94))
-        min_h = min(round(self._base_min_height * clamped), int(avail_h * 0.92))
-        self.setMinimumSize(max(self._base_min_width, min_w), max(self._base_min_height, min_h))
+        central = self.centralWidget()
+        if central:
+            central.updateGeometry()
+            central.update()
+        self.scroll_area.viewport().update()
+        self.update()
+        QTimer.singleShot(0, self._post_zoom_reflow)
 
-        target_w = min(round(self._base_width * clamped), int(avail_w * 0.96))
-        target_h = min(round(self._base_height * clamped), int(avail_h * 0.94))
-        self.resize(max(self.minimumWidth(), target_w), max(self.minimumHeight(), target_h))
-        self.reflow_grid()
+    def _post_zoom_reflow(self) -> None:
+        if not self._closing:
+            self.reflow_grid(force=True)
+            self.grid_layout.activate()
+            self.scroll_area.viewport().update()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self.reflow_grid()
 
-    def reflow_grid(self) -> None:
+    def reflow_grid(self, force: bool = False) -> None:
         """Dynamically adjust grid columns between 1 and 2 based on viewport width."""
         if not hasattr(self, "scroll_area") or not hasattr(self, "grid_layout"):
             return
         threshold = round(840 * self.zoom_scale)
         cols = 2 if self.scroll_area.width() >= threshold else 1
-        if self._current_col_count == cols:
+        if not force and self._current_col_count == cols:
             return
         self._current_col_count = cols
         self.relayout_cards()

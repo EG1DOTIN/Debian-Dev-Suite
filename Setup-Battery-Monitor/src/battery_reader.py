@@ -45,6 +45,22 @@ class BatteryReader:
         return False
 
     @classmethod
+    def read_ac_online_fast(cls, power_supply_dir: Path = POWER_SUPPLY_DIR) -> Optional[bool]:
+        """Lightweight sysfs Mains/online probe (no subprocesses) for instant plug-in detection."""
+        if not power_supply_dir.is_dir():
+            return None
+        saw_mains = False
+        try:
+            for entry in power_supply_dir.iterdir():
+                if cls._read_text(entry / "type").lower() == "mains":
+                    saw_mains = True
+                    if cls._read_text(entry / "online") == "1":
+                        return True
+        except Exception:
+            return None
+        return False if saw_mains else None
+
+    @classmethod
     def _read_watts(cls, bat_dir: Path) -> Optional[float]:
         power_now = cls._read_text(bat_dir / "power_now")
         if power_now.isdigit():
