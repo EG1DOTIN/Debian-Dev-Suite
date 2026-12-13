@@ -1,7 +1,8 @@
 {
   "include": [
     "main.py",
-    "src"
+    "src",
+    "tests"
   ],
   "extraPaths": [
     ".",

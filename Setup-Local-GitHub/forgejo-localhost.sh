@@ -123,7 +123,9 @@ migrate_legacy_data() {
     fi
     if [[ -f "$SYSTEMD_SERVICE_FILE" ]]; then
       sed -i "s|$LEGACY_BASE_DIR|$CANONICAL_BASE_DIR|g" "$SYSTEMD_SERVICE_FILE"
-      systemctl --user daemon-reload 2>/dev/null || true
+      if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+        systemctl --user daemon-reload 2>/dev/null || true
+      fi
     fi
     log_ok "Forgejo data migrated successfully to $CANONICAL_BASE_DIR."
   fi
@@ -585,9 +587,13 @@ WantedBy=default.target
 EOF
 
   chmod 600 "$SYSTEMD_SERVICE_FILE"
-  systemctl --user daemon-reload || true
-  systemctl --user disable forgejo-localhost.service 2>/dev/null || true
-  log_ok "Systemd user service installed (On-Demand mode): $SYSTEMD_SERVICE_FILE"
+  if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+    systemctl --user daemon-reload || true
+    systemctl --user disable forgejo-localhost.service 2>/dev/null || true
+    log_ok "Systemd user service installed (On-Demand mode): $SYSTEMD_SERVICE_FILE"
+  else
+    log_info "Systemd unit written ($SYSTEMD_SERVICE_FILE); non-systemd init detected."
+  fi
 }
 
 # --- Autostart Mode Manager (On-Demand vs Auto-Start) ---

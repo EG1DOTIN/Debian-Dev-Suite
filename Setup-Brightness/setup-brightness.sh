@@ -260,11 +260,11 @@ run_tests() {
     print_header "Automated Test Suite for Brightness Controller"
 
     TESTS_PASSED=0
-    TESTS_TOTAL=6
+    TESTS_TOTAL=4
 
     # Test 1: Python Syntax and AST compilation
-    echo -n "  [Test 1/6] Python AST compilation & static syntax check... "
-    if python3 -m py_compile "$APP_PY" "$SCRIPT_DIR"/src/*.py 2>/dev/null; then
+    echo -n "  [Test 1/4] Python AST compilation & static syntax check... "
+    if python3 -m py_compile "$APP_PY" "$SCRIPT_DIR"/src/*.py "$SCRIPT_DIR"/tests/*.py 2>/dev/null; then
         echo -e "${GREEN}PASSED${RESET}"
         TESTS_PASSED=$((TESTS_PASSED + 1))
     else
@@ -272,77 +272,25 @@ run_tests() {
     fi
 
     # Test 2: Zero Telemetry & Network Socket Isolation
-    echo -n "  [Test 2/6] Security Audit: Verifying 0 network telemetry calls... "
-    if grep -E -i "import (socket|urllib|requests|http)|from (socket|urllib|requests|http)|socket\.socket\(" "$APP_PY" "$SCRIPT_DIR"/src/*.py >/dev/null; then
+    echo -n "  [Test 2/4] Security Audit: Verifying 0 network telemetry calls... "
+    if grep -E -i "import (socket|urllib|requests|http)|from (socket|urllib|requests|http)|socket\.socket\(" "$APP_PY" "$SCRIPT_DIR"/src/*.py "$SCRIPT_DIR"/tests/*.py >/dev/null; then
         echo -e "${RED}FAILED (Network module imports detected)${RESET}"
     else
         echo -e "${GREEN}PASSED (Zero network code detected)${RESET}"
         TESTS_PASSED=$((TESTS_PASSED + 1))
     fi
 
-    # Test 3: Display Name Regex Sanitization
-    echo -n "  [Test 3/6] Input Validation: Display name regex sanitization... "
-    python3 -c "
-import importlib.util
-spec = importlib.util.spec_from_file_location('brightness_controller', '$APP_PY')
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-NAME_REGEX = mod.NAME_REGEX
+    # Test 3: Python Unit Test Suite (Validation, Clamping, Color Math)
+    echo "  [Test 3/4] Python unit test suite (tests/test_brightness.py)..."
+    if python3 -m unittest discover -s "${SCRIPT_DIR}/tests" -t "$SCRIPT_DIR" -v; then
+        echo -e "  ${GREEN}PASSED${RESET}"
+        TESTS_PASSED=$((TESTS_PASSED + 1))
+    else
+        echo -e "  ${RED}FAILED${RESET}"
+    fi
 
-# Valid display names
-assert NAME_REGEX.match('eDP-1')
-assert NAME_REGEX.match('HDMI-1')
-assert NAME_REGEX.match('DP-2')
-assert NAME_REGEX.match('card0-eDP-1')
-
-# Malicious or injection strings must be rejected
-assert not NAME_REGEX.match('eDP-1; rm -rf /')
-assert not NAME_REGEX.match('eDP-1 && ls')
-assert not NAME_REGEX.match('\`whoami\`')
-assert not NAME_REGEX.match('HDMI 1')
-"
-    echo -e "${GREEN}PASSED${RESET}"
-    TESTS_PASSED=$((TESTS_PASSED + 1))
-
-    # Test 4: Safe Brightness Clamping (Screen Blackout Prevention)
-    echo -n "  [Test 4/6] Safety: Safe bounds clamping (>= 10% brightness)... "
-    python3 -c "
-import importlib.util
-spec = importlib.util.spec_from_file_location('brightness_controller', '$APP_PY')
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-min_b = mod.MIN_SOFTWARE_BRIGHTNESS
-max_b = mod.MAX_SOFTWARE_BRIGHTNESS
-clamp = lambda val: max(min_b, min(max_b, float(val)))
-assert clamp(0.0) == 0.10, 'Failed to clamp 0.0 to safe minimum'
-assert clamp(-0.5) == 0.10, 'Failed to clamp negative value'
-assert clamp(2.5) == 1.50, 'Failed to clamp maximum value'
-assert clamp(0.75) == 0.75, 'Normal value altered'
-"
-    echo -e "${GREEN}PASSED${RESET}"
-    TESTS_PASSED=$((TESTS_PASSED + 1))
-
-    # Test 5: Warmth Engine Conversion
-    echo -n "  [Test 5/6] Color Science: Warmth-to-RGB gamma algorithm... "
-    python3 -c "
-import importlib.util
-spec = importlib.util.spec_from_file_location('brightness_controller', '$APP_PY')
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-warmth_to_rgb = mod.WarmthEngine.warmth_to_rgb
-
-r0, g0, b0 = warmth_to_rgb(0)
-assert (r0, g0, b0) == (1.0, 1.0, 1.0), 'Daylight must be 1.0:1.0:1.0'
-r50, g50, b50 = warmth_to_rgb(50)
-assert r50 == 1.0 and g50 < 1.0 and b50 < g50, 'Evening warmth inverted'
-r100, g100, b100 = warmth_to_rgb(100)
-assert b100 < 0.50, 'High warmth must significantly reduce blue light'
-"
-    echo -e "${GREEN}PASSED${RESET}"
-    TESTS_PASSED=$((TESTS_PASSED + 1))
-
-    # Test 6: CLI Interface Argument Parsing
-    echo -n "  [Test 6/6] CLI Flag Execution (--list, --status, --preset)... "
+    # Test 4: CLI Interface Argument Parsing
+    echo -n "  [Test 4/4] CLI Flag Execution (--list, --status, --preset)... "
     "$APP_PY" --version >/dev/null 2>&1
     "$APP_PY" --status >/dev/null 2>&1
     echo -e "${GREEN}PASSED${RESET}"
@@ -426,6 +374,17 @@ EOF
 
     echo -e "\n${GREEN}${BOLD}✔ Hardware backlight permissions configured successfully!${RESET}"
     echo "The physical hardware slider in antiX and MX Linux is now fully functional."
+}
+
+_patch_desktop_exec() {
+    local desktop_file="$1"
+    local cli_bin="$2"
+    local gui_bin="${3:-}"
+    [ -f "$desktop_file" ] || return 0
+    if [ -n "$gui_bin" ]; then
+        sed -i "s|^Exec=brightness-controller|Exec=${gui_bin}|g" "$desktop_file" 2>/dev/null || true
+    fi
+    sed -i "s|^Exec=brightness-control\([[:space:]]\|$\)|Exec=${cli_bin}\1|g" "$desktop_file" 2>/dev/null || true
 }
 
 install_suite() {
@@ -512,15 +471,8 @@ install_suite() {
 
     if mkdir -p "$USER_DESKTOP_DIR" "$USER_ICON_DIR" 2>/dev/null; then
         cp -f "$DESKTOP_SRC" "$USER_DESKTOP_DIR/brightness-controller.desktop" 2>/dev/null || true
-        if ! check_sudo && [ -f "$USER_DESKTOP_DIR/brightness-controller.desktop" ]; then
-            python3 - "$USER_DESKTOP_DIR/brightness-controller.desktop" "$USER_BIN" "$USER_CLI_BIN" << 'PYEOF' || true
-import sys
-path, gui_bin, cli_bin = sys.argv[1:4]
-text = open(path, encoding="utf-8").read()
-text = text.replace("Exec=brightness-controller", f"Exec={gui_bin}")
-text = text.replace("Exec=brightness-control", f"Exec={cli_bin}")
-open(path, "w", encoding="utf-8").write(text)
-PYEOF
+        if ! check_sudo; then
+            _patch_desktop_exec "$USER_DESKTOP_DIR/brightness-controller.desktop" "$USER_CLI_BIN" "$USER_BIN"
         fi
         cp -f "$ICON_SVG" "$USER_ICON_DIR/brightness-controller.svg" 2>/dev/null || true
         if [ "$(id -u)" -eq 0 ]; then
@@ -544,14 +496,8 @@ PYEOF
 
     if mkdir -p "$AUTOSTART_DIR" 2>/dev/null; then
         cp -f "$AUTOSTART_SRC" "$AUTOSTART_DIR/brightness-restore.desktop" 2>/dev/null || true
-        if ! check_sudo && [ -f "$AUTOSTART_DIR/brightness-restore.desktop" ]; then
-            python3 - "$AUTOSTART_DIR/brightness-restore.desktop" "$USER_CLI_BIN" << 'PYEOF' || true
-import sys
-path, cli_bin = sys.argv[1:3]
-text = open(path, encoding="utf-8").read()
-text = text.replace("Exec=brightness-control", f"Exec={cli_bin}")
-open(path, "w", encoding="utf-8").write(text)
-PYEOF
+        if ! check_sudo; then
+            _patch_desktop_exec "$AUTOSTART_DIR/brightness-restore.desktop" "$USER_CLI_BIN"
         fi
         [ "$(id -u)" -eq 0 ] && chown "$TARGET_USER:$TARGET_GROUP" "$AUTOSTART_DIR/brightness-restore.desktop" 2>/dev/null || true
         print_pass "Autostart hook installed to $AUTOSTART_DIR/brightness-restore.desktop"
@@ -594,12 +540,7 @@ manage_autostart() {
             if [ -f "$AUTOSTART_SRC" ]; then
                 cp -f "$AUTOSTART_SRC" "$dst"
                 if ! check_sudo; then
-                    python3 - "$dst" "$USER_CLI_BIN" << 'PYEOF' || true
-import sys
-path, cli_bin = sys.argv[1:3]
-text = open(path, encoding="utf-8").read().replace("Exec=brightness-control", f"Exec={cli_bin}")
-open(path, "w", encoding="utf-8").write(text)
-PYEOF
+                    _patch_desktop_exec "$dst" "$USER_CLI_BIN"
                 fi
                 sed -i 's/^Hidden=.*/Hidden=false/' "$dst" 2>/dev/null || true
                 [ "$(id -u)" -eq 0 ] && chown "$TARGET_USER:$TARGET_GROUP" "$dst" 2>/dev/null || true

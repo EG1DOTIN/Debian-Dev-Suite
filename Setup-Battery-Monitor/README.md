@@ -33,6 +33,8 @@ Setup-Battery-Monitor/
     ├── monitor.py               # BatteryMonitorDaemon (Low/Critical hysteresis & cooldown state machine)
     ├── cli.py                   # build_parser(), apply_cli_updates(), run_cli()
     └── gui.py                   # Optional PySide6 visual threshold, volume & custom sound configurator (--gui)
+└── tests/
+    └── test_battery_monitor.py  # Automated unittest suite (config, WAV, notifications, hysteresis, CLI)
 ```
 
 ---
@@ -72,7 +74,7 @@ chmod +x setup-battery-monitor.sh main.py
 ./setup-battery-monitor.sh --stop              # Stop background daemon
 ./setup-battery-monitor.sh --autostart off     # Switch to Manual Start Only
 ./setup-battery-monitor.sh --autostart on      # Re-enable automatic login startup
-./setup-battery-monitor.sh --test              # Run 5 automated unit & safety tests
+./setup-battery-monitor.sh --test              # Run automated syntax, telemetry & unittest suite
 ./setup-battery-monitor.sh --uninstall         # Stop daemon & remove shortcuts cleanly
 ```
 

@@ -589,38 +589,39 @@ harden_attack_surface() {
         return 0
     fi
 
-    # 1. Disable and mask vboxweb-service (TCP port 18083 SOAP API daemon)
-    # vboxwebsrv exposes a remote management interface which has had multiple CVEs
-    if systemctl list-unit-files | grep -q "vboxweb-service"; then
-        log_security "Disabling and masking 'vboxweb-service' (disables network port 18083 API)..."
-        systemctl stop vboxweb-service 2>/dev/null || true
-        systemctl disable vboxweb-service 2>/dev/null || true
-        systemctl mask vboxweb-service 2>/dev/null || true
-        log_success "vboxweb-service stopped, disabled, and masked."
-    fi
+    if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+        local unit_files
+        unit_files="$(systemctl list-unit-files 2>/dev/null || true)"
+        # 1-3. Disable and mask unnecessary background/network VirtualBox services
+        for svc in vboxweb-service vboxballoonctrl-service vboxautostart-service; do
+            if grep -q "$svc" <<< "$unit_files"; then
+                log_security "Disabling and masking '${svc}'..."
+                systemctl stop "$svc" 2>/dev/null || true
+                systemctl disable "$svc" 2>/dev/null || true
+                systemctl mask "$svc" 2>/dev/null || true
+                log_success "${svc} stopped, disabled, and masked."
+            fi
+        done
 
-    # 2. Disable and mask vboxballoonctrl-service (memory ballooning daemon)
-    if systemctl list-unit-files | grep -q "vboxballoonctrl-service"; then
-        log_security "Disabling and masking 'vboxballoonctrl-service'..."
-        systemctl stop vboxballoonctrl-service 2>/dev/null || true
-        systemctl disable vboxballoonctrl-service 2>/dev/null || true
-        systemctl mask vboxballoonctrl-service 2>/dev/null || true
-        log_success "vboxballoonctrl-service disabled and masked."
-    fi
-
-    # 3. Disable and mask vboxautostart-service (VM boot autostart daemon)
-    if systemctl list-unit-files | grep -q "vboxautostart-service"; then
-        log_security "Disabling and masking 'vboxautostart-service'..."
-        systemctl stop vboxautostart-service 2>/dev/null || true
-        systemctl disable vboxautostart-service 2>/dev/null || true
-        systemctl mask vboxautostart-service 2>/dev/null || true
-        log_success "vboxautostart-service disabled and masked."
-    fi
-
-    # 4. Ensure only vboxdrv (kernel module service) is enabled
-    if systemctl list-unit-files | grep -q "vboxdrv"; then
-        systemctl enable vboxdrv 2>/dev/null || true
-        log_success "vboxdrv.service enabled for required hypervisor kernel module."
+        # 4. Ensure only vboxdrv (kernel module service) is enabled
+        if grep -q "vboxdrv" <<< "$unit_files"; then
+            systemctl enable vboxdrv 2>/dev/null || true
+            log_success "vboxdrv.service enabled for required hypervisor kernel module."
+        fi
+    else
+        # SysVinit / MX Linux / antiX fallback
+        for svc in vboxweb-service vboxballoonctrl-service vboxautostart-service; do
+            if [ -x "/etc/init.d/${svc}" ]; then
+                log_security "Stopping and disabling SysVinit service '${svc}'..."
+                service "$svc" stop 2>/dev/null || true
+                command -v update-rc.d >/dev/null 2>&1 && update-rc.d "$svc" disable 2>/dev/null || true
+                log_success "${svc} stopped and disabled."
+            fi
+        done
+        if [ -x "/etc/init.d/vboxdrv" ] && command -v update-rc.d >/dev/null 2>&1; then
+            update-rc.d vboxdrv defaults 2>/dev/null || true
+            log_success "vboxdrv init script enabled for hypervisor kernel module."
+        fi
     fi
 }
 
@@ -1090,7 +1091,12 @@ show_status() {
     # Check attack surface services
     local services_ok=true
     for svc in vboxweb-service vboxballoonctrl-service vboxautostart-service; do
-        if systemctl is-active --quiet "$svc" 2>/dev/null; then
+        if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+            if systemctl is-active --quiet "$svc" 2>/dev/null; then
+                echo -e "  [⚠] Background Daemon       : $svc is active (Unnecessary attack surface)"
+                services_ok=false
+            fi
+        elif [ -x "/etc/init.d/${svc}" ] && service "$svc" status >/dev/null 2>&1; then
             echo -e "  [⚠] Background Daemon       : $svc is active (Unnecessary attack surface)"
             services_ok=false
         fi

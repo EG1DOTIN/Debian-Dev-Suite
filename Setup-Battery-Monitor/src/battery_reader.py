@@ -91,7 +91,7 @@ class BatteryReader:
                 for line in res.stdout.splitlines():
                     if "State" in line or "Mode" in line:
                         return True, line.split("=", 1)[-1].strip() if "=" in line else line.strip()
-            except Exception:
+            except (OSError, subprocess.SubprocessError):
                 pass
         return True, "TLP installed"
 

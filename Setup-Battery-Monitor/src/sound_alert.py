@@ -4,6 +4,7 @@ Supports PulseAudio/PipeWire (paplay, pw-play), direct ALSA (aplay), ffplay, and
 """
 
 import math
+import os
 import shutil
 import struct
 import subprocess
@@ -53,6 +54,9 @@ def _write_tone_wav(dest: Path, notes: List[Tuple[float, float, float]], sample_
 
 class SoundAlertEngine:
     """Generates default chimes, plays audio alerts cleanly, and sends desktop notifications."""
+
+    _last_notification_id: Optional[int] = None
+    _replace_id_supported: Optional[bool] = None
 
     @staticmethod
     def ensure_power_sound(sounds_dir: Path = SOUNDS_DIR) -> Path:
@@ -156,19 +160,134 @@ class SoundAlertEngine:
         return True
 
     @staticmethod
-    def notify(title: str, body: str, urgency: str = "normal", icon_name: Optional[str] = None) -> bool:
-        """Send an offline desktop notification via notify-send if available."""
+    def _notify_id_file() -> Optional[Path]:
+        """Return safe per-user runtime path for tracking the active notification ID."""
+        runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+        if not runtime_dir:
+            return None
+        base = Path(runtime_dir)
+        try:
+            if not base.is_dir() or base.stat().st_uid != os.getuid():
+                return None
+            return base / "battery-monitor-notify.id"
+        except Exception:
+            return None
+
+    @classmethod
+    def _read_notification_id(cls) -> Optional[int]:
+        """Return the last active Battery Monitor notification ID from memory or runtime dir."""
+        if cls._last_notification_id is not None and cls._last_notification_id > 0:
+            return cls._last_notification_id
+        id_file = cls._notify_id_file()
+        if id_file is not None and id_file.is_file():
+            try:
+                raw = id_file.read_text(encoding="utf-8").strip()
+                if raw.isdigit() and int(raw) > 0:
+                    cls._last_notification_id = int(raw)
+                    return cls._last_notification_id
+            except Exception:
+                pass
+        return None
+
+    @classmethod
+    def _write_notification_id(cls, notification_id: Optional[int]) -> None:
+        """Persist or clear the active Battery Monitor notification ID in memory and runtime dir."""
+        cls._last_notification_id = notification_id if (notification_id and notification_id > 0) else None
+        id_file = cls._notify_id_file()
+        if id_file is None:
+            return
+        try:
+            if cls._last_notification_id is None:
+                id_file.unlink(missing_ok=True)
+            else:
+                fd = os.open(str(id_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    handle.write(str(cls._last_notification_id))
+        except Exception:
+            pass
+
+    @classmethod
+    def _supports_replace_id(cls) -> bool:
+        """Detect whether notify-send supports --print-id (-p) and --replace-id (-r)."""
+        if cls._replace_id_supported is not None:
+            return cls._replace_id_supported
+        try:
+            res = subprocess.run(
+                ["notify-send", "--help"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            help_text = res.stdout or ""
+            cls._replace_id_supported = ("--replace-id" in help_text) and ("--print-id" in help_text)
+        except Exception:
+            cls._replace_id_supported = False
+        return cls._replace_id_supported
+
+    @classmethod
+    def notify(
+        cls,
+        title: str,
+        body: str,
+        urgency: str = "normal",
+        icon_name: Optional[str] = None,
+        replace: bool = True,
+    ) -> bool:
+        """
+        Send an offline desktop notification via notify-send if available.
+        When replace=True (default), updates the previous Battery Monitor notification
+        in-place so repeated low/critical alerts show one notification with the latest state.
+        """
         if not shutil.which("notify-send"):
             return False
         icon = icon_name or ("battery-caution" if urgency == "critical" else "battery-low")
+        use_replace = replace and cls._supports_replace_id()
+        prev_id = cls._read_notification_id() if use_replace else None
+
+        def _build_cmd(replace_id: Optional[int]) -> List[str]:
+            cmd = [
+                "notify-send",
+                "-u",
+                urgency,
+                "-i",
+                icon,
+                "-a",
+                "Battery Monitor",
+                "-h",
+                "string:x-canonical-private-synchronous:battery-monitor",
+            ]
+            if use_replace:
+                cmd.append("-p")
+                if replace_id is not None:
+                    cmd.extend(["-r", str(replace_id)])
+            cmd.extend([title, body])
+            return cmd
+
         try:
             res = subprocess.run(
-                ["notify-send", "-u", urgency, "-i", icon, "-a", "Battery Monitor", title, body],
-                stdout=subprocess.DEVNULL,
+                _build_cmd(prev_id),
+                stdout=subprocess.PIPE if use_replace else subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                text=True,
                 timeout=5,
                 check=False,
             )
+            if res.returncode != 0 and prev_id is not None:
+                cls._write_notification_id(None)
+                res = subprocess.run(
+                    _build_cmd(None),
+                    stdout=subprocess.PIPE if use_replace else subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+            if res.returncode == 0 and use_replace:
+                raw_id = (res.stdout or "").strip()
+                if raw_id.isdigit() and int(raw_id) > 0:
+                    cls._write_notification_id(int(raw_id))
             return res.returncode == 0
         except Exception:
             return False

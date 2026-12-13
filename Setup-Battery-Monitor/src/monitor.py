@@ -3,6 +3,7 @@ Stateful battery level monitor implementing Low/Critical hysteresis and anti-spa
 """
 
 import signal
+import sys
 import time
 from typing import Optional
 
@@ -131,8 +132,8 @@ class BatteryMonitorDaemon:
         while self._running:
             try:
                 self.evaluate_once()
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[battery-monitor] evaluate error: {exc}", file=sys.stderr)
             sleep_sec = max(5, self.config.poll_interval_sec)
             for _ in range(sleep_sec):
                 if not self._running:

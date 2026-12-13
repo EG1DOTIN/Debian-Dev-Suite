@@ -20,6 +20,7 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawTextHelpFormatter,
     )
     parser.add_argument("--daemon", "-d", action="store_true", help="Run continuous battery monitor background loop")
+    parser.add_argument("--init", action="store_true", help="Initialize default config and built-in offline WAV chimes")
     parser.add_argument("--check-once", action="store_true", help="Evaluate battery once and exit")
     parser.add_argument("--summary", action="store_true", help="Print one-line battery, threshold, and TLP summary")
     parser.add_argument("--status", "-s", action="store_true", help="Print live battery, TLP, and alert threshold JSON")
@@ -43,7 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--version",
         "-v",
         action="version",
-        version="Battery Low/Critical Alert Monitor v1.0.0 (100%% Offline, 0 Telemetry)",
+        version="Battery Low/Critical Alert Monitor v1.1.0 (100%% Offline, 0 Telemetry)",
     )
     return parser
 
@@ -129,6 +130,13 @@ def run_cli(args: argparse.Namespace, gui_launcher: Optional[object] = None) -> 
         SoundAlertEngine.notify(title, body, urgency=urgency, icon_name=icon_name)
         ok = bool(sound_file and SoundAlertEngine.play_file(sound_file, volume_percent=cfg.volume_percent, rings=rings))
         print(f"[{'✓' if ok else '!'}] Played '{args.test_sound}' alert sound: {sound_file}")
+        return
+
+    if args.init:
+        cfg = ConfigManager.load()
+        ConfigManager.save(cfg)
+        SoundAlertEngine.ensure_default_sounds()
+        print(f"[✓] Initialized default config and built-in chimes in {CONFIG_FILE.parent}")
         return
 
     if args.status:

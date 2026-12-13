@@ -21,7 +21,7 @@ def ensure_xdg_runtime_dir() -> None:
         try:
             os.makedirs(temp_runtime, mode=0o700, exist_ok=True)
             os.environ["XDG_RUNTIME_DIR"] = temp_runtime
-        except Exception:
+        except OSError:
             pass
     if "DISPLAY" not in os.environ and "WAYLAND_DISPLAY" not in os.environ:
         if os.path.exists("/tmp/.X11-unix/X0"):
