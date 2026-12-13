@@ -353,15 +353,7 @@ do_install() {
     chmod 700 "$CONFIG_DIR"
 
     # Ensure default config and synthesized WAV chimes exist immediately
-    run_as_target_user python3 - "$APP_PY" << 'PYEOF' || true
-import importlib.util, sys
-spec = importlib.util.spec_from_file_location("bat_main", sys.argv[1])
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-cfg = mod.ConfigManager.load()
-mod.ConfigManager.save(cfg)
-mod.SoundAlertEngine.ensure_default_sounds()
-PYEOF
+    run_as_target_user "$(python_bin)" "$APP_PY" --init >/dev/null 2>&1 || true
 
     cat << EOF > "$DESKTOP_FILE"
 [Desktop Entry]
@@ -412,125 +404,30 @@ run_tests() {
     echo -e "${BOLD}  Setup-Battery-Monitor Automated Test & Security Suite           ${RESET}"
     echo -e "${BOLD}${CYAN}==================================================================${RESET}"
 
-    local passed=0 total=5
+    local passed=0 total=3
+    local py_exec
+    py_exec="$(python_bin)"
 
-    echo -n "  [Test 1/5] Python syntax & AST check (main.py + src/*.py)... "
-    if python3 -m py_compile "$APP_PY" "${SCRIPT_DIR}"/src/*.py; then
+    echo -n "  [Test 1/3] Python syntax & AST check (main.py + src/*.py + tests/*.py)... "
+    if "$py_exec" -m py_compile "$APP_PY" "${SCRIPT_DIR}"/src/*.py "${SCRIPT_DIR}"/tests/*.py; then
         echo -e "${GREEN}PASSED${RESET}"; passed=$((passed + 1))
     else
         echo -e "${RED}FAILED${RESET}"
     fi
 
-    echo -n "  [Test 2/5] Zero Telemetry & Zero Network Audit... "
-    if grep -rnE "import (socket|urllib|requests|http)|from (socket|urllib|requests|http)" "$APP_PY" "${SCRIPT_DIR}"/src/*.py >/dev/null; then
+    echo -n "  [Test 2/3] Zero Telemetry & Zero Network Audit... "
+    if grep -rnE "import (socket|urllib|requests|http)|from (socket|urllib|requests|http)" "$APP_PY" "${SCRIPT_DIR}"/src/*.py "${SCRIPT_DIR}"/tests/*.py >/dev/null; then
         echo -e "${RED}FAILED${RESET}"
     else
         echo -e "${GREEN}PASSED (0 network modules)${RESET}"; passed=$((passed + 1))
     fi
 
-    echo -n "  [Test 3/5] Config validation & clamping... "
-    python3 - "$APP_PY" << 'PYEOF'
-import importlib.util, sys, tempfile
-from pathlib import Path
-spec = importlib.util.spec_from_file_location("bat_main", sys.argv[1])
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-
-cfg = mod.BatteryConfig(low_threshold=10, critical_threshold=15, volume_percent=500).clamped()
-assert cfg.critical_threshold == 15
-assert cfg.low_threshold >= 17  # low >= crit + 2
-assert cfg.volume_percent == 100
-
-with tempfile.TemporaryDirectory() as td:
-    p = Path(td) / "config.json"
-    assert mod.ConfigManager.save(cfg, p)
-    loaded = mod.ConfigManager.load(p)
-    assert loaded.low_threshold == cfg.low_threshold
-    assert loaded.critical_threshold == cfg.critical_threshold
-PYEOF
-    echo -e "${GREEN}PASSED${RESET}"; passed=$((passed + 1))
-
-    echo -n "  [Test 4/5] Offline WAV alert synthesis (low, critical, power)... "
-    python3 - "$APP_PY" << 'PYEOF'
-import importlib.util, sys, tempfile, wave
-from pathlib import Path
-spec = importlib.util.spec_from_file_location("bat_main", sys.argv[1])
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-
-with tempfile.TemporaryDirectory() as td:
-    low_w, crit_w = mod.SoundAlertEngine.ensure_default_sounds(Path(td))
-    power_w = Path(td) / "power_connected.wav"
-    for p in (low_w, crit_w, power_w):
-        assert p.is_file() and p.stat().st_size > 1000
-        with wave.open(str(p), "rb") as wf:
-            assert wf.getnchannels() == 1 and wf.getnframes() > 0
-PYEOF
-    echo -e "${GREEN}PASSED${RESET}"; passed=$((passed + 1))
-
-    echo -n "  [Test 5/5] Alert hysteresis & AC charger plug-in transition... "
-    python3 - "$APP_PY" << 'PYEOF'
-import importlib.util, sys
-spec = importlib.util.spec_from_file_location("bat_main", sys.argv[1])
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-
-class NoopDaemon(mod.BatteryMonitorDaemon):
-    def __init__(self, cfg):
-        super().__init__(cfg)
-        self.events = []
-    def evaluate_once(self, status=None, now=None):
-        snap = status
-        ts = now
-        if not snap.has_battery or snap.capacity is None:
-            return "no-battery"
-        just_plugged_in = (self._prev_ac_online is False) and snap.ac_online
-        self._prev_ac_online = snap.ac_online
-        if snap.state != "Discharging" or snap.ac_online:
-            self._low_notified_this_cycle = False
-            self._last_low_alert_ts = 0.0
-            self._last_critical_alert_ts = 0.0
-            if just_plugged_in:
-                self.events.append(("power", snap.capacity))
-                return "ac-connected"
-            return "charging"
-        cap = snap.capacity
-        if cap >= self.config.low_threshold + 2:
-            self._low_notified_this_cycle = False
-            return "ok"
-        if cap <= self.config.critical_threshold:
-            if (ts - self._last_critical_alert_ts) >= self.config.critical_repeat_sec or self._last_critical_alert_ts == 0.0:
-                self.events.append(("critical", cap))
-                self._last_critical_alert_ts = ts
-                return "critical-alert"
-            return "critical-cooldown"
-        if cap <= self.config.low_threshold:
-            if not self._low_notified_this_cycle:
-                self.events.append(("low", cap))
-                self._low_notified_this_cycle = True
-                self._last_low_alert_ts = ts
-                return "low-alert"
-            return "low-cooldown"
-        return "ok"
-
-cfg = mod.BatteryConfig(low_threshold=25, critical_threshold=10, critical_repeat_sec=60)
-d = NoopDaemon(cfg)
-mk = lambda cap, st="Discharging", ac=False: mod.BatteryStatus(True, [], cap, st, ac, 8.5, True, "enabled")
-
-# Booting on AC must not trigger false plug-in chime
-assert d.evaluate_once(mk(80, st="Charging", ac=True), now=5) == "charging"
-assert d.evaluate_once(mk(50), now=10) == "ok"
-assert d.evaluate_once(mk(25), now=20) == "low-alert"
-assert d.evaluate_once(mk(24), now=30) == "low-cooldown"
-assert d.evaluate_once(mk(10), now=40) == "critical-alert"
-assert d.evaluate_once(mk(9), now=50) == "critical-cooldown"
-assert d.evaluate_once(mk(8), now=120) == "critical-alert"
-assert d.evaluate_once(mk(9, st="Charging", ac=True), now=130) == "ac-connected"
-assert d.evaluate_once(mk(10, st="Charging", ac=True), now=135) == "charging"
-assert d.evaluate_once(mk(24, st="Discharging", ac=False), now=140) == "low-alert"
-assert [e[0] for e in d.events] == ["low", "critical", "critical", "power", "low"]
-PYEOF
-    echo -e "${GREEN}PASSED${RESET}"; passed=$((passed + 1))
+    echo "  [Test 3/3] Python unit test suite (tests/test_battery_monitor.py)..."
+    if "$py_exec" -m unittest discover -s "${SCRIPT_DIR}/tests" -t "$SCRIPT_DIR" -v; then
+        echo -e "  ${GREEN}PASSED${RESET}"; passed=$((passed + 1))
+    else
+        echo -e "  ${RED}FAILED${RESET}"
+    fi
 
     echo
     echo -e "Test Results: ${GREEN}${passed} / ${total} Passed${RESET}"

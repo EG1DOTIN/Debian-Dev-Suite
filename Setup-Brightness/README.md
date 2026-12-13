@@ -184,7 +184,7 @@ Run the built-in diagnostic and test suite anytime:
 ./setup-brightness.sh --autostart status  # Show login auto-restore mode (ENABLED/MANUAL)
 ./setup-brightness.sh --autostart on      # Enable persistent brightness restore on login
 ./setup-brightness.sh --autostart off     # Switch to Manual Start Only (Hidden=true)
-./setup-brightness.sh --test              # Run all 6 static, security, and color-math tests
+./setup-brightness.sh --test              # Run static, security, and Python unittest suite
 
 # Direct Python entrypoint examples
 python3 main.py --gui                     # Launch PySide6 GUI directly

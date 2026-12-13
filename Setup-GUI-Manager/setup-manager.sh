@@ -290,6 +290,39 @@ check_status() {
     echo -e "${BOLD}${CYAN}==================================================================${RESET}"
 }
 
+_install_icons() {
+    local icon_dir="$1"
+    mkdir -p "$icon_dir"
+    cp -f "${SCRIPT_DIR}/debian-dev-suite.svg" "${icon_dir}/debian-dev-suite.svg" 2>/dev/null || cp -f "${SCRIPT_DIR}/debian-dev-manager.svg" "${icon_dir}/debian-dev-suite.svg"
+    cp -f "${SCRIPT_DIR}/debian-dev-suite.svg" "${icon_dir}/debian-dev-manager.svg" 2>/dev/null || true
+    chmod 644 "${icon_dir}"/debian-dev-*.svg 2>/dev/null || true
+}
+
+_install_desktop_entry() {
+    local dst_desktop="$1"
+    local exe_path="$2"
+    sed "s|^Exec=debian-dev-manager|Exec=${exe_path}|g" "${SCRIPT_DIR}/debian-dev-manager.desktop" > "$dst_desktop"
+    chmod 644 "$dst_desktop"
+}
+
+_write_manager_wrapper() {
+    local dst_bin="$1"
+    local app_sh="${SCRIPT_DIR}/setup-manager.sh"
+    local quoted_sh
+    quoted_sh="$(printf '%q' "$app_sh")"
+    cat << WRAPPER > "$dst_bin"
+#!/usr/bin/env bash
+APP_SH=${quoted_sh}
+if [ -x "\$APP_SH" ]; then
+    exec "\$APP_SH" "\$@"
+else
+    echo "ERROR: Could not locate setup-manager.sh at \$APP_SH" >&2
+    exit 1
+fi
+WRAPPER
+    chmod 755 "$dst_bin"
+}
+
 do_install() {
     echo -e "${BOLD}${CYAN}Installing Debian Dev Suite Manager Desktop Integration...${RESET}"
 
@@ -299,36 +332,13 @@ do_install() {
     if [ "$EUID" -eq 0 ]; then
         # System-wide installation (requires root)
         echo "Installing system-wide (/usr/local/bin and /usr/share/applications)..."
-        mkdir -p /usr/share/icons/hicolor/scalable/apps
-        cp -f "${SCRIPT_DIR}/debian-dev-suite.svg" /usr/share/icons/hicolor/scalable/apps/debian-dev-suite.svg 2>/dev/null || cp -f "${SCRIPT_DIR}/debian-dev-manager.svg" /usr/share/icons/hicolor/scalable/apps/debian-dev-suite.svg
-        cp -f "${SCRIPT_DIR}/debian-dev-suite.svg" /usr/share/icons/hicolor/scalable/apps/debian-dev-manager.svg 2>/dev/null || true
-        chmod 644 /usr/share/icons/hicolor/scalable/apps/debian-dev-*.svg 2>/dev/null || true
+        _install_icons /usr/share/icons/hicolor/scalable/apps
 
         mkdir -p /usr/share/applications
         [ -f /usr/share/applications/debian-dev-manager.desktop ] && cp -p /usr/share/applications/debian-dev-manager.desktop "/usr/share/applications/debian-dev-manager.desktop.bak.$(date +%F_%H%M%S)"
         [ -f /usr/local/bin/debian-dev-manager ] && cp -p /usr/local/bin/debian-dev-manager "/usr/local/bin/debian-dev-manager.bak.$(date +%F_%H%M%S)"
-        python3 - "${SCRIPT_DIR}/debian-dev-manager.desktop" "/usr/share/applications/debian-dev-manager.desktop" "/usr/local/bin/debian-dev-manager" << 'PYEOF'
-import sys
-src, dst, exe = sys.argv[1], sys.argv[2], sys.argv[3]
-with open(src, "r", encoding="utf-8") as f:
-    text = f.read()
-with open(dst, "w", encoding="utf-8") as f:
-    f.write(text.replace("Exec=debian-dev-manager", f"Exec={exe}"))
-PYEOF
-        chmod 644 /usr/share/applications/debian-dev-manager.desktop
-
-        cat << WRAPPER > /usr/local/bin/debian-dev-manager
-#!/usr/bin/env bash
-APP_SH="$(printf '%q' "${SCRIPT_DIR}/setup-manager.sh")"
-eval "APP_SH_UNQUOTED=\$APP_SH"
-if [ -x "\$APP_SH_UNQUOTED" ]; then
-    exec "\$APP_SH_UNQUOTED" "\$@"
-else
-    echo "ERROR: Could not locate setup-manager.sh at \$APP_SH_UNQUOTED" >&2
-    exit 1
-fi
-WRAPPER
-        chmod 755 /usr/local/bin/debian-dev-manager
+        _install_desktop_entry /usr/share/applications/debian-dev-manager.desktop /usr/local/bin/debian-dev-manager
+        _write_manager_wrapper /usr/local/bin/debian-dev-manager
 
         if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database /usr/share/applications >/dev/null 2>&1 || true; fi
         if command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache -q /usr/share/icons/hicolor >/dev/null 2>&1 || true; fi
@@ -339,33 +349,10 @@ WRAPPER
         local user_app_dir="${TARGET_HOME}/.local/share/applications"
         local user_bin_dir="${TARGET_HOME}/.local/bin"
 
-        mkdir -p "$user_icon_dir" "$user_app_dir" "$user_bin_dir"
-        cp -f "${SCRIPT_DIR}/debian-dev-suite.svg" "${user_icon_dir}/debian-dev-suite.svg" 2>/dev/null || cp -f "${SCRIPT_DIR}/debian-dev-manager.svg" "${user_icon_dir}/debian-dev-suite.svg"
-        cp -f "${SCRIPT_DIR}/debian-dev-suite.svg" "${user_icon_dir}/debian-dev-manager.svg" 2>/dev/null || true
-        chmod 644 "${user_icon_dir}"/debian-dev-*.svg 2>/dev/null || true
-
-        python3 - "${SCRIPT_DIR}/debian-dev-manager.desktop" "${user_app_dir}/debian-dev-manager.desktop" "${user_bin_dir}/debian-dev-manager" << 'PYEOF'
-import sys
-src, dst, exe = sys.argv[1], sys.argv[2], sys.argv[3]
-with open(src, "r", encoding="utf-8") as f:
-    text = f.read()
-with open(dst, "w", encoding="utf-8") as f:
-    f.write(text.replace("Exec=debian-dev-manager", f"Exec={exe}"))
-PYEOF
-        chmod 644 "${user_app_dir}/debian-dev-manager.desktop"
-
-        cat << WRAPPER > "${user_bin_dir}/debian-dev-manager"
-#!/usr/bin/env bash
-APP_SH="$(printf '%q' "${SCRIPT_DIR}/setup-manager.sh")"
-eval "APP_SH_UNQUOTED=\$APP_SH"
-if [ -x "\$APP_SH_UNQUOTED" ]; then
-    exec "\$APP_SH_UNQUOTED" "\$@"
-else
-    echo "ERROR: Could not locate setup-manager.sh at \$APP_SH_UNQUOTED" >&2
-    exit 1
-fi
-WRAPPER
-        chmod 755 "${user_bin_dir}/debian-dev-manager"
+        _install_icons "$user_icon_dir"
+        mkdir -p "$user_app_dir" "$user_bin_dir"
+        _install_desktop_entry "${user_app_dir}/debian-dev-manager.desktop" "${user_bin_dir}/debian-dev-manager"
+        _write_manager_wrapper "${user_bin_dir}/debian-dev-manager"
 
         if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database "${user_app_dir}" >/dev/null 2>&1 || true; fi
         if [[ ":${PATH}:" != *":${user_bin_dir}:"* ]]; then

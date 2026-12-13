@@ -48,7 +48,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--version",
         "-v",
         action="version",
-        version="Brightness Controller v1.0.0 (100%% Open-Source, 0 Telemetry)",
+        version="Brightness Controller v1.0.1 (100%% Open-Source, 0 Telemetry)",
     )
     return parser
 
