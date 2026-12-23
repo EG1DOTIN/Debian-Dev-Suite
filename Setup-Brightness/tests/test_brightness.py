@@ -95,6 +95,26 @@ class TestBrightnessController(unittest.TestCase):
         self.assertEqual(gui_mod.MIN_GAMMA, 0.10)
         self.assertEqual(gui_mod.MAX_GAMMA, 2.00)
 
+    def test_single_instance_lock_prevents_duplicates(self) -> None:
+        import fcntl
+        import src.gui as gui_mod
+
+        with tempfile.TemporaryDirectory() as td:
+            lock_file = Path(td) / "gui.lock"
+            fd1 = gui_mod._acquire_single_instance_lock(lock_file)
+            self.assertIsInstance(fd1, int)
+            try:
+                fd2 = gui_mod._acquire_single_instance_lock(lock_file)
+                self.assertIs(fd2, False)
+            finally:
+                fcntl.flock(fd1, fcntl.LOCK_UN)
+                os.close(fd1)
+
+            fd3 = gui_mod._acquire_single_instance_lock(lock_file)
+            self.assertIsInstance(fd3, int)
+            fcntl.flock(fd3, fcntl.LOCK_UN)
+            os.close(fd3)
+
 
 if __name__ == "__main__":
     unittest.main()

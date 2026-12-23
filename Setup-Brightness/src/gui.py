@@ -2,14 +2,16 @@
 PySide6 (Qt6 LGPLv3) desktop GUI and system tray controller for Setup-Brightness.
 """
 
+import fcntl
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Optional
 
 from .config import (
+    CONFIG_DIR,
     CONFIG_FILE,
     MAX_GAMMA,
     MAX_HW_BACKLIGHT,
@@ -169,6 +171,27 @@ def _set_slider_silently(slider, label, value: int, text: str) -> None:
     slider.blockSignals(False)
 
 
+def _acquire_single_instance_lock(lock_path: Optional[Path] = None):
+    """Acquire an exclusive non-blocking flock so only one GUI/tray icon runs at a time."""
+    path = lock_path or (Path(CONFIG_DIR) / "gui.lock")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(path), os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return False
+    try:
+        os.ftruncate(fd, 0)
+        os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+    except OSError:
+        pass
+    return fd
+
+
 def launch_gui() -> None:
     """Initialize PySide6 QApplication, display sliders, and system tray controller."""
     module_dir = Path(__file__).resolve().parent.parent
@@ -211,6 +234,33 @@ def launch_gui() -> None:
     app.setApplicationName("Brightness & Color Controller")
     app.setQuitOnLastWindowClosed(False)
     app.setStyleSheet(DARK_STYLE)
+
+    # Single-instance guard: prevent duplicate tray icons & raise existing window instead
+    server_name = f"debian-dev-suite-brightness-{os.getuid()}"
+    try:
+        from PySide6.QtNetwork import QLocalServer, QLocalSocket
+    except ImportError:
+        QLocalServer = None
+        QLocalSocket = None
+
+    lock_fd = _acquire_single_instance_lock()
+    if lock_fd is False:
+        if QLocalSocket is not None:
+            sock = QLocalSocket()
+            sock.connectToServer(server_name)
+            if sock.waitForConnected(400):
+                sock.write(b"show")
+                sock.waitForBytesWritten(400)
+                sock.disconnectFromServer()
+        print("[ℹ] Brightness & Color Controller is already running (existing tray icon focused).")
+        sys.exit(0)
+
+    ipc_server = None
+    if QLocalServer is not None:
+        QLocalServer.removeServer(server_name)
+        ipc_server = QLocalServer(app)
+        if not ipc_server.listen(server_name):
+            ipc_server = None
 
     class BrightnessMainWindow(QMainWindow):
         """Main window hosting per-monitor sliders, presets, and system tray icon."""
@@ -922,5 +972,43 @@ def launch_gui() -> None:
 
     win = BrightnessMainWindow()
     win.show()
+
+    def _handle_ipc_connection() -> None:
+        if ipc_server is None:
+            return
+        while ipc_server.hasPendingConnections():
+            conn = ipc_server.nextPendingConnection()
+            if conn is None:
+                continue
+            conn.readyRead.connect(lambda c=conn: (c.readAll(), win.show_and_raise(), c.disconnectFromServer()))
+            conn.waitForReadyRead(200)
+            if conn.bytesAvailable() > 0:
+                conn.readAll()
+                win.show_and_raise()
+            conn.disconnectFromServer()
+
+    if ipc_server is not None:
+        ipc_server.newConnection.connect(_handle_ipc_connection)
+
+    def _cleanup_single_instance() -> None:
+        if ipc_server is not None:
+            ipc_server.close()
+            try:
+                from PySide6.QtNetwork import QLocalServer as _LS
+
+                _LS.removeServer(server_name)
+            except Exception:
+                pass
+        if isinstance(lock_fd, int):
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                os.close(lock_fd)
+            except OSError:
+                pass
+
+    app.aboutToQuit.connect(_cleanup_single_instance)
     exec_func = getattr(app, "exec", getattr(app, "exec_", sys.exit))
-    sys.exit(exec_func())
+    try:
+        sys.exit(exec_func())
+    finally:
+        _cleanup_single_instance()
