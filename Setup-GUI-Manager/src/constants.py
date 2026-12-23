@@ -137,6 +137,10 @@ def _clamp_gui_prefs(raw: Dict[str, Any]) -> Dict[str, Any]:
     if capture_mode not in ("screenshot", "video"):
         capture_mode = "screenshot"
 
+    drawing_mode = str(raw.get("drawing_default_mode", "xournalpp")).strip().lower()
+    if drawing_mode not in ("xournalpp", "kolourpaint"):
+        drawing_mode = "xournalpp"
+
     return {
         "zoom_scale": zoom,
         "console_visible": bool(raw.get("console_visible", True)),
@@ -144,6 +148,7 @@ def _clamp_gui_prefs(raw: Dict[str, Any]) -> Dict[str, Any]:
         "compact_console_size": compact_h,
         "is_maximized": bool(raw.get("is_maximized", False)),
         "capture_default_mode": capture_mode,
+        "drawing_default_mode": drawing_mode,
     }
 
 

@@ -44,14 +44,20 @@ class TestGUIManagerCore(unittest.TestCase):
         self.assertNotIn("<ok>", html_out)
         self.assertIn("color:", html_out)
 
-    def test_capture_default_mode_persists_and_clamps(self) -> None:
+    def test_capture_and_drawing_modes_persist_and_clamp(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             prefs_path = Path(td) / "gui_manager.json"
-            self.assertEqual(load_gui_prefs(prefs_path)["capture_default_mode"], "screenshot")
-            self.assertTrue(save_gui_prefs({"capture_default_mode": "video"}, prefs_path))
-            self.assertEqual(load_gui_prefs(prefs_path)["capture_default_mode"], "video")
-            self.assertTrue(save_gui_prefs({"capture_default_mode": "invalid"}, prefs_path))
-            self.assertEqual(load_gui_prefs(prefs_path)["capture_default_mode"], "screenshot")
+            defaults = load_gui_prefs(prefs_path)
+            self.assertEqual(defaults["capture_default_mode"], "screenshot")
+            self.assertEqual(defaults["drawing_default_mode"], "xournalpp")
+            self.assertTrue(save_gui_prefs({"capture_default_mode": "video", "drawing_default_mode": "kolourpaint"}, prefs_path))
+            loaded = load_gui_prefs(prefs_path)
+            self.assertEqual(loaded["capture_default_mode"], "video")
+            self.assertEqual(loaded["drawing_default_mode"], "kolourpaint")
+            self.assertTrue(save_gui_prefs({"capture_default_mode": "invalid", "drawing_default_mode": "invalid"}, prefs_path))
+            clamped = load_gui_prefs(prefs_path)
+            self.assertEqual(clamped["capture_default_mode"], "screenshot")
+            self.assertEqual(clamped["drawing_default_mode"], "xournalpp")
 
 
 if __name__ == "__main__":

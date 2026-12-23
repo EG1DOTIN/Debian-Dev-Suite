@@ -339,24 +339,15 @@ class ModuleDetailsDialog(QDialog):
 class SettingsDialog(QDialog):
     """Per-app Default Autostart vs Manual Start preferences dialog."""
 
-    def __init__(
-        self,
-        module_cards: Dict[str, ModuleCardWidget],
-        parent=None,
-        zoom_scale: float = 1.0,
-        capture_default_mode: str = "screenshot",
-    ):
+    def __init__(self, module_cards: Dict[str, ModuleCardWidget], parent=None, zoom_scale: float = 1.0):
         super().__init__(parent)
         self._zoom_scale = max(1.0, zoom_scale)
-        self.setWindowTitle("Suite Settings — Startup & Capture Preferences")
-        self.resize(round(760 * self._zoom_scale), round(650 * self._zoom_scale))
+        self.setWindowTitle("Suite Startup Settings — Auto-Start vs Manual")
+        self.resize(round(760 * self._zoom_scale), round(620 * self._zoom_scale))
         self.setModal(True)
         self.module_cards = module_cards
         self._controls: Dict[str, Tuple[Dict[str, Any], QComboBox, str]] = {}
         self.pending_commands: List[Tuple[Dict[str, Any], List[str], str]] = []
-        self._orig_capture_mode = "video" if capture_default_mode == "video" else "screenshot"
-        self.selected_capture_mode: str = self._orig_capture_mode
-        self.capture_mode_changed: bool = False
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -436,49 +427,6 @@ class SettingsDialog(QDialog):
 
         root.addWidget(shortcut_card)
         self._refresh_desktop_icon_status()
-
-        # Default Capture Mode Card (Setup-Capture Open Button: Screenshot vs SSR Video)
-        capture_card = QFrame()
-        capture_card.setStyleSheet(
-            f"QFrame {{ background-color: {COLOR_CARD}; border: 1px solid {COLOR_BORDER}; border-radius: 8px; }}"
-        )
-        cap_row = QHBoxLayout(capture_card)
-        cap_row.setContentsMargins(12, 8, 12, 8)
-        cap_row.setSpacing(10)
-
-        cap_info = QVBoxLayout()
-        cap_info.setSpacing(2)
-        cap_title = QLabel("<b>Default Capture Tool</b> (Setup-Capture Open Button)")
-        cap_title.setTextFormat(Qt.TextFormat.RichText)
-        cap_title.setStyleSheet(f"font-size: 13px; color: {COLOR_TEXT}; border: none;")
-        cap_info.addWidget(cap_title)
-        cap_desc = QLabel("Choose whether clicking Open on Setup-Capture launches Flameshot or SimpleScreenRecorder.")
-        cap_desc.setStyleSheet(f"font-size: 11.5px; color: {COLOR_MUTED}; border: none;")
-        cap_info.addWidget(cap_desc)
-        cap_row.addLayout(cap_info, stretch=1)
-
-        self.capture_mode_combo = QComboBox()
-        self.capture_mode_combo.addItem("Screenshot (Flameshot)", "screenshot")
-        self.capture_mode_combo.addItem("Video Recording (SimpleScreenRecorder)", "video")
-        self.capture_mode_combo.setMinimumWidth(240)
-        self.capture_mode_combo.setStyleSheet(f"""
-            QComboBox {{
-                background-color: #0f172a;
-                color: {COLOR_TEXT};
-                border: 1px solid {COLOR_BORDER};
-                border-radius: 6px;
-                padding: 5px 10px;
-                font-size: 12px;
-            }}
-            QComboBox QAbstractItemView {{
-                background-color: #1e293b;
-                color: {COLOR_TEXT};
-                selection-background-color: {COLOR_ACCENT};
-            }}
-        """)
-        self.capture_mode_combo.setCurrentIndex(1 if self._orig_capture_mode == "video" else 0)
-        cap_row.addWidget(self.capture_mode_combo)
-        root.addWidget(capture_card)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -612,8 +560,6 @@ class SettingsDialog(QDialog):
             QMessageBox.warning(self, "Desktop Shortcut", res.stderr.strip() or "Failed to update Desktop shortcut icon.")
 
     def _on_apply(self) -> None:
-        self.selected_capture_mode = str(self.capture_mode_combo.currentData() or "screenshot")
-        self.capture_mode_changed = self.selected_capture_mode != self._orig_capture_mode
         self.pending_commands = []
         for item_id, (item, combo, orig_mode) in self._controls.items():
             desired = combo.currentData()

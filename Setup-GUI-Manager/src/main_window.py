@@ -102,6 +102,7 @@ class MainWindow(QMainWindow):
         self._current_col_count = 2
         self.zoom_scale: float = float(saved_prefs["zoom_scale"])
         self.capture_default_mode: str = str(saved_prefs["capture_default_mode"])
+        self.drawing_default_mode: str = str(saved_prefs["drawing_default_mode"])
 
         self.module_cards: Dict[str, ModuleCardWidget] = {}
         self.current_filter_category = "All"
@@ -334,6 +335,9 @@ class MainWindow(QMainWindow):
             if mod["id"] == "capture":
                 card.set_capture_mode(self.capture_default_mode)
                 card.capture_mode_changed.connect(self._on_capture_mode_changed)
+            elif mod["id"] == "drawing":
+                card.set_drawing_mode(self.drawing_default_mode)
+                card.drawing_mode_changed.connect(self._on_drawing_mode_changed)
             self.module_cards[mod["id"]] = card
             self.grid_layout.addWidget(card, idx // self._current_col_count, idx % self._current_col_count)
 
@@ -667,6 +671,7 @@ class MainWindow(QMainWindow):
                 "compact_console_size": self.compact_console_size,
                 "is_maximized": self.isMaximized(),
                 "capture_default_mode": self.capture_default_mode,
+                "drawing_default_mode": self.drawing_default_mode,
             },
             self._prefs_path,
         )
@@ -674,6 +679,11 @@ class MainWindow(QMainWindow):
     def _on_capture_mode_changed(self, mode: str) -> None:
         """Persist Setup-Capture Video (SSR) vs Screenshot (Flameshot) checkbox immediately."""
         self.capture_default_mode = "video" if mode == "video" else "screenshot"
+        self._save_prefs()
+
+    def _on_drawing_mode_changed(self, mode: str) -> None:
+        """Persist Setup-Drawing KolourPaint vs Xournal++ checkbox immediately."""
+        self.drawing_default_mode = "kolourpaint" if mode == "kolourpaint" else "xournalpp"
         self._save_prefs()
 
     def _post_zoom_reflow(self) -> None:
@@ -1198,6 +1208,19 @@ class MainWindow(QMainWindow):
                     launch_cmd = "simplescreenrecorder"
                 else:
                     launch_cmd = "flameshot gui"
+            elif module["id"] == "drawing":
+                mode = card.get_drawing_mode() if card else self.drawing_default_mode
+                if mode == "kolourpaint":
+                    if not shutil.which("kolourpaint"):
+                        QMessageBox.warning(
+                            self,
+                            "KolourPaint Not Installed",
+                            "KolourPaint is not installed yet.\nClick 'Install' on Setup-Drawing first.",
+                        )
+                        return
+                    launch_cmd = "kolourpaint"
+                else:
+                    launch_cmd = "xournalpp"
             try:
                 subprocess.Popen(shlex.split(launch_cmd), cwd=str(REPO_ROOT), start_new_session=True)
                 self.append_console_html(f"<b style='color:{COLOR_CYAN}'>[LAUNCH]</b> Launched GUI application: {html.escape(launch_cmd)}<br>")
@@ -1279,26 +1302,9 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
     def open_settings_dialog(self) -> None:
-        """Open per-app Auto-Start, Capture default, and Manual Start Settings dialog."""
-        dialog = SettingsDialog(
-            self.module_cards,
-            self,
-            zoom_scale=self.zoom_scale,
-            capture_default_mode=self.capture_default_mode,
-        )
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            if dialog.capture_mode_changed:
-                self.capture_default_mode = dialog.selected_capture_mode
-                self._save_prefs()
-                cap_card = self.module_cards.get("capture")
-                if cap_card is not None:
-                    cap_card.set_capture_mode(self.capture_default_mode)
-                label_mode = "Video (SimpleScreenRecorder)" if self.capture_default_mode == "video" else "Screenshot (Flameshot)"
-                self.append_console_html(
-                    f"<b style='color:{COLOR_GREEN}'>[SETTINGS]</b> Default Capture Tool -> <b>{label_mode}</b><br>"
-                )
-            if not dialog.pending_commands:
-                return
+        """Open per-app Auto-Start vs Manual Start Settings dialog and apply pending changes."""
+        dialog = SettingsDialog(self.module_cards, self, zoom_scale=self.zoom_scale)
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.pending_commands:
             self.ensure_console_expanded()
             user_applied = 0
             root_cmds = []
