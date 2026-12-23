@@ -136,7 +136,9 @@ EOF
 # Managed by Debian Dev Suite (Setup-LowRAM-Boost)
 # Trigger SIGTERM at 8% free RAM, SIGKILL at 4% free RAM
 # Prefer terminating heavy browsers/build helpers before display manager/editor
-EARLYOOM_ARGS="-r 60 -m 8 -s 10 -M 100000 --prefer '(chrome|chromium|firefox|Web Content|node|cc1plus|cargo)' --avoid '(^|/)(systemd|init|Xorg|wayland|sshd|tmux|geany)$'"
+# Note: no inner single quotes (systemd EnvironmentFile splits on whitespace without stripping single quotes),
+# and earlyoom matches /proc/<pid>/comm (max 15 chars, basename only).
+EARLYOOM_ARGS="-r 60 -m 8 -s 10 -M 100000 --prefer (chrome|chromium|firefox|Web.Content|Isolated.Web.Co|node|cc1plus|cargo) --avoid (systemd|init|Xorg|wayland|sshd|tmux|geany)$"
 EOF
     print_pass "Configured freeze prevention thresholds in $earlyoom_conf"
 

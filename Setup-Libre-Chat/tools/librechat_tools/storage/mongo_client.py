@@ -32,28 +32,30 @@ BASE64_MD_PATTERN = re.compile(
 )
 
 
-def _mongo_cmd(js_code: str) -> List[str]:
-    """Build mongosh invocation supporting both Docker container and native host modes."""
+def _mongo_cmd() -> List[str]:
+    """Build mongosh invocation reading JS from stdin (avoids MAX_ARG_STRLEN and ps exposure)."""
     if shutil.which("docker"):
         try:
             ps = subprocess.run(
-                ["docker", "ps", "--filter", f"name={MONGO_CONTAINER}", "--filter", "status=running", "-q"],
+                ["docker", "ps", "--filter", f"name=^/{MONGO_CONTAINER}$", "--filter", "status=running", "-q"],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=5
             )
             if ps.returncode == 0 and ps.stdout.strip():
-                return ["docker", "exec", MONGO_CONTAINER, "mongosh", "--quiet", MONGO_DB, "--eval", js_code]
+                return ["docker", "exec", "-i", MONGO_CONTAINER, "mongosh", "--quiet", MONGO_DB]
         except Exception:
             pass
     if shutil.which("mongosh"):
-        return ["mongosh", "--quiet", MONGO_URI, "--eval", js_code]
-    return ["docker", "exec", MONGO_CONTAINER, "mongosh", "--quiet", MONGO_DB, "--eval", js_code]
+        return ["mongosh", "--quiet", MONGO_URI]
+    return ["docker", "exec", "-i", MONGO_CONTAINER, "mongosh", "--quiet", MONGO_DB]
 
 
 def run_mongo_eval(js_code: str) -> Tuple[bool, str]:
-    """Execute a JavaScript command in MongoDB via container or native mongosh."""
-    cmd = _mongo_cmd(js_code)
+    """Execute a JavaScript command in MongoDB via stdin (container or native mongosh)."""
+    cmd = _mongo_cmd()
     try:
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
+        res = subprocess.run(
+            cmd, input=js_code, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True
+        )
         return True, res.stdout.strip()
     except subprocess.CalledProcessError as e:
         return False, e.stderr.strip()
@@ -62,10 +64,12 @@ def run_mongo_eval(js_code: str) -> Tuple[bool, str]:
 
 
 def query_mongodb(js_script: str) -> Optional[Any]:
-    """Execute a JavaScript query against MongoDB and parse JSON output."""
-    cmd = _mongo_cmd(js_script)
+    """Execute a JavaScript query against MongoDB via stdin and parse JSON output."""
+    cmd = _mongo_cmd()
     try:
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
+        proc = subprocess.run(
+            cmd, input=js_script, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True
+        )
         out = proc.stdout.strip()
         if not out:
             return None
@@ -166,9 +170,16 @@ def sanitize_mongodb_base64_images(images_dir: Path, dry_run: bool = False) -> T
                 new_text = new_text[:match.start()] + "" + new_text[match.end():]
             else:
                 seen_hashes.add(uri_hash)
-                disk_matches = [f for f in files_on_disk if stem and len(stem) >= 4 and f.startswith(stem)]
+                # Match by exact filename or embedded content hash (never aggressive prefix match on generic alt text)
+                disk_matches = [
+                    f for f in files_on_disk
+                    if (clean_alt and f == clean_alt) or (uri_hash in f)
+                ]
                 if disk_matches:
                     matched_file = disk_matches[0]
+                elif dry_run:
+                    matched_file = f"gemini_img_{uri_hash}.png"
+                    images_extracted += 1
                 else:
                     saved_file = save_base64_data_to_file(b64_uri, images_dir, preferred_filename=clean_alt or None)
                     matched_file = saved_file or f"gemini_img_{uri_hash}.png"
@@ -195,9 +206,11 @@ def sanitize_mongodb_base64_images(images_dir: Path, dry_run: bool = False) -> T
         for i in range(0, len(ops), 100):
             batch = ops[i:i + 100]
             js_bulk = f"db.messages.bulkWrite({json.dumps(batch)});"
-            success, _ = run_mongo_eval(js_bulk)
+            success, err_out = run_mongo_eval(js_bulk)
             if success:
                 updated_count += len(batch)
+            else:
+                print_warn(f"bulkWrite batch failed: {err_out.splitlines()[-1] if err_out else 'unknown error'}")
 
     return updated_count, images_extracted
 
@@ -284,9 +297,11 @@ def link_mongodb_messages(images_dir: Path, clean_placeholders: bool = False, cl
         for i in range(0, len(ops), 100):
             batch = ops[i:i + 100]
             js_bulk = f"db.messages.bulkWrite({json.dumps(batch)});"
-            success, _ = run_mongo_eval(js_bulk)
+            success, err_out = run_mongo_eval(js_bulk)
             if success:
                 updated_count += len(batch)
+            else:
+                print_warn(f"bulkWrite batch failed: {err_out.splitlines()[-1] if err_out else 'unknown error'}")
 
     # 2. Resolve Gemini Base64 embedded images
     b64_updated, b64_extracted = sanitize_mongodb_base64_images(images_dir, dry_run=dry_run)
@@ -303,13 +318,9 @@ def list_database_summary() -> None:
         var totalMsgs = db.messages.countDocuments();
 
         var unassigned = db.conversations.countDocuments({
-            $or: [
-                { chatProjectId: null },
-                { chatProjectId: { $exists: false } },
-                { chatProjectId: "" },
-                { project: null },
-                { project: { $exists: false } },
-                { project: "" }
+            $and: [
+                { $or: [{ chatProjectId: null }, { chatProjectId: { $exists: false } }, { chatProjectId: "" }] },
+                { $or: [{ project: null }, { project: { $exists: false } }, { project: "" }] }
             ]
         });
 

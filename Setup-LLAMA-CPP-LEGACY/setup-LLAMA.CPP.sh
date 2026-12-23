@@ -128,6 +128,38 @@ do_install() {
         exit 1
     fi
 
+    # Enforce single active llama.cpp variant (modern vs legacy) based on hardware
+    local variant_file="${TARGET_HOME}/.local/share/dev-setups/llama-cpp-variant"
+    local installed_variant=""
+    if [ -f "$variant_file" ]; then
+        installed_variant="$(head -n1 "$variant_file" | tr -d '[:space:]')"
+    elif [ -x "$LLAMA_DIR/build/bin/llama-cli" ]; then
+        if [ -f "$LLAMA_DIR/build/compile_commands.json" ] && grep -q -- "-DGGML_AVX=OFF\|-mno-avx" "$LLAMA_DIR/build/compile_commands.json" 2>/dev/null; then
+            installed_variant="legacy"
+        else
+            installed_variant="modern"
+        fi
+    fi
+    if [ "$installed_variant" = "modern" ] && [ -d "$LLAMA_DIR" ]; then
+        echo "ERROR: Setup-LLAMA-CPP (Modern) is currently installed at $LLAMA_DIR." >&2
+        echo "Only one llama.cpp variant can be active at a time." >&2
+        echo "Uninstall the modern variant first: cd ../Setup-LLAMA-CPP && ./setup-LLAMA.CPP.sh --uninstall" >&2
+        exit 1
+    fi
+
+    local hw_arch ram_mb
+    hw_arch="$(uname -m 2>/dev/null || echo unknown)"
+    ram_mb="$(LC_ALL=C free -m 2>/dev/null | awk '/^Mem:/ {print $2}' || echo 0)"
+    if { [ "$hw_arch" = "x86_64" ] || [ "$hw_arch" = "aarch64" ]; } \
+       && [ "${ram_mb:-0}" -ge 3500 ] \
+       && { [ "$hw_arch" != "x86_64" ] || grep -qm1 -E '\bavx\b' /proc/cpuinfo 2>/dev/null; }; then
+        echo "WARNING: Hardware check recommends Setup-LLAMA-CPP (Modern) for this machine (${hw_arch}, ${ram_mb} MB RAM, AVX available)."
+        if ! confirm_prompt "Continue installing the Legacy variant anyway?" "n"; then
+            echo "Use: cd ../Setup-LLAMA-CPP && ./setup-LLAMA.CPP.sh --install"
+            exit 0
+        fi
+    fi
+
     # --- Dependencies ---
     print_separator "Updating package lists"
     sudo apt update
@@ -140,13 +172,15 @@ do_install() {
     SWAP_SIZE=$(free -m | awk '/^Swap:/ {print $2}')
     if [ "$SWAP_SIZE" -eq 0 ]; then
         echo "Notice: No active swap detected on this system."
-        if confirm_prompt "Older systems (<4GB RAM) need swap for compiling. Create a 2GB swapfile (requires sudo)?" "y"; then
+        if [ -f "$SWAPFILE" ]; then
+            echo "Notice: $SWAPFILE already exists on disk (inactive). Skipping creation to avoid overwriting."
+        elif confirm_prompt "Older systems (<4GB RAM) need swap for compiling. Create a 2GB swapfile (requires sudo)?" "y"; then
             echo "Creating a 2 GB swap file..."
             sudo dd if=/dev/zero of="$SWAPFILE" bs=1M count=2048 status=progress
             sudo chmod 600 "$SWAPFILE"
             sudo mkswap "$SWAPFILE"
             sudo swapon "$SWAPFILE"
-            if ! grep -q "$SWAPFILE" /etc/fstab; then
+            if ! grep -qE "^[[:space:]]*${SWAPFILE}[[:space:]]" /etc/fstab; then
                 sudo cp -p /etc/fstab "/etc/fstab.bak.$(date +%F_%H%M%S)"
                 echo "$SWAPFILE none swap sw 0 0" | sudo tee -a /etc/fstab
             fi
@@ -240,6 +274,8 @@ do_install() {
     # --- Done ---
     print_separator "Testing installation"
     if [ -x "$LLAMA_DIR/build/bin/llama-cli" ]; then
+        mkdir -p "$(dirname "$variant_file")"
+        printf 'legacy\n' > "$variant_file"
         echo
         echo "==========================================="
         echo "  Installation completed successfully!"
@@ -276,6 +312,7 @@ do_uninstall() {
         echo "Found llama.cpp at: $LLAMA_DIR"
         if confirm_prompt "Remove the llama.cpp directory ($LLAMA_DIR)?" "y"; then
             rm -rf "$LLAMA_DIR"
+            rm -f "${TARGET_HOME}/.local/share/dev-setups/llama-cpp-variant"
             echo "Removed: $LLAMA_DIR"
             removed_something=true
         else

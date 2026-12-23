@@ -182,11 +182,16 @@ bootstrap_http_time()
     fi
 
     if [ -n "$HTTP_DATE" ]; then
-        # Apply date (UTC)
-        if date -u -s "$HTTP_DATE" >/dev/null 2>&1; then
+        # Validate candidate date stays in a plausible year window (2024..2100) before touching clock
+        CAND_YEAR=$(date -u -d "$HTTP_DATE" '+%Y' 2>/dev/null || echo 0)
+        if [ "$CAND_YEAR" -lt "$MIN_VALID_YEAR" ] || [ "$CAND_YEAR" -gt 2100 ] 2>/dev/null; then
+            log_and_echo "Warning: Ignoring implausible HTTP Date header '$HTTP_DATE' (parsed year: $CAND_YEAR)."
+        elif date -u -s "$HTTP_DATE" >/dev/null 2>&1; then
             NEW_YEAR=$(get_current_year)
-            log_and_echo "Successfully bootstrapped system clock from $YEAR to $(date '+%Y-%m-%d %H:%M:%S %Z')."
-            return 0
+            if [ "$NEW_YEAR" -ge "$MIN_VALID_YEAR" ] && [ "$NEW_YEAR" -le 2100 ] 2>/dev/null; then
+                log_and_echo "Successfully bootstrapped system clock from $YEAR to $(date '+%Y-%m-%d %H:%M:%S %Z')."
+                return 0
+            fi
         else
             log_message "Failed to apply date with 'date -u -s'."
         fi
@@ -202,13 +207,19 @@ bootstrap_http_time()
 
 sync_via_systemd()
 {
-    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet systemd-timesyncd 2>/dev/null; then
+    if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet systemd-timesyncd 2>/dev/null; then
         log_and_echo "Using built-in systemd-timesyncd..."
         systemctl restart systemd-timesyncd >/dev/null 2>&1 || true
-        sleep 2
         if command -v timedatectl >/dev/null 2>&1; then
             timedatectl set-ntp true >/dev/null 2>&1 || true
+            sleep 3
+            if timedatectl show -p NTPSynchronized --value 2>/dev/null | grep -qx "yes"; then
+                return 0
+            fi
+            log_message "systemd-timesyncd did not report NTPSynchronized=yes yet."
+            return 1
         fi
+        sleep 2
         return 0
     fi
     return 1
@@ -220,10 +231,10 @@ sync_via_chrony()
         log_and_echo "Using chrony for time synchronization..."
 
         # Ensure service is running (SysV init or systemd)
-        if command -v service >/dev/null 2>&1; then
-            service chrony start >/dev/null 2>&1 || true
-        elif command -v systemctl >/dev/null 2>&1; then
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
             systemctl start chrony >/dev/null 2>&1 || true
+        elif command -v service >/dev/null 2>&1; then
+            service chrony start >/dev/null 2>&1 || true
         fi
 
         # Send burst requests to quickly poll NTP sources

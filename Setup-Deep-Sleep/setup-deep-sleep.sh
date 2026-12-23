@@ -137,7 +137,7 @@ show_status() {
     # 2. GRUB Configuration
     echo -e "\n${BOLD}2. GRUB Kernel Boot Parameters:${RESET}"
     if [ -f "$GRUB_FILE" ]; then
-        if grep -q "mem_sleep_default=deep" "$GRUB_FILE"; then
+        if grep -qE '^GRUB_CMDLINE_LINUX_DEFAULT=.*mem_sleep_default=deep' "$GRUB_FILE"; then
             print_pass "GRUB configured with: mem_sleep_default=deep"
         else
             print_warn "GRUB is NOT yet configured with 'mem_sleep_default=deep'."
@@ -235,8 +235,8 @@ configure_grub() {
         fi
     fi
 
-    # Check if already present
-    if grep -q "mem_sleep_default=deep" "$GRUB_FILE"; then
+    # Check if already present in uncommented GRUB_CMDLINE_LINUX_DEFAULT
+    if grep -qE '^GRUB_CMDLINE_LINUX_DEFAULT=.*mem_sleep_default=deep' "$GRUB_FILE"; then
         print_pass "'mem_sleep_default=deep' is already active in $GRUB_FILE"
         return 0
     fi
@@ -246,12 +246,15 @@ configure_grub() {
     cp -p "$GRUB_FILE" "$backup_file"
     print_pass "Created safety backup at $backup_file"
 
-    # Safely insert mem_sleep_default=deep into GRUB_CMDLINE_LINUX_DEFAULT
+    # Safely insert mem_sleep_default=deep into GRUB_CMDLINE_LINUX_DEFAULT (double-quoted, single-quoted, or unquoted)
     if grep -qE '^GRUB_CMDLINE_LINUX_DEFAULT=".*"' "$GRUB_FILE"; then
         sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"/GRUB_CMDLINE_LINUX_DEFAULT="\1 mem_sleep_default=deep"/' "$GRUB_FILE"
-        # Clean accidental extra spaces only within GRUB_CMDLINE_LINUX_DEFAULT
         sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/s/  */ /g' "$GRUB_FILE"
         sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT=" /GRUB_CMDLINE_LINUX_DEFAULT="/' "$GRUB_FILE"
+    elif grep -qE "^GRUB_CMDLINE_LINUX_DEFAULT='.*'" "$GRUB_FILE"; then
+        sed -i "s/^GRUB_CMDLINE_LINUX_DEFAULT='\(.*\)'/GRUB_CMDLINE_LINUX_DEFAULT='\1 mem_sleep_default=deep'/" "$GRUB_FILE"
+        sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/s/  */ /g' "$GRUB_FILE"
+        sed -i "s/^GRUB_CMDLINE_LINUX_DEFAULT=' /GRUB_CMDLINE_LINUX_DEFAULT='/" "$GRUB_FILE"
     elif grep -qE '^GRUB_CMDLINE_LINUX_DEFAULT=' "$GRUB_FILE"; then
         sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT=\(.*\)/GRUB_CMDLINE_LINUX_DEFAULT="\1 mem_sleep_default=deep"/' "$GRUB_FILE"
     else
@@ -361,16 +364,20 @@ revert_configs() {
 
     check_root
 
-    # Revert GRUB
-    if [ -f "$GRUB_FILE" ] && grep -q "mem_sleep_default=deep" "$GRUB_FILE"; then
+    # Revert GRUB (scoped strictly to uncommented GRUB_CMDLINE_LINUX_DEFAULT)
+    if [ -f "$GRUB_FILE" ] && grep -qE '^GRUB_CMDLINE_LINUX_DEFAULT=.*mem_sleep_default=deep' "$GRUB_FILE"; then
         echo "Removing mem_sleep_default=deep from $GRUB_FILE..."
         cp -p "$GRUB_FILE" "${GRUB_FILE}.bak.$(date +%F_%H%M%S)"
-        sed -i 's/[[:space:]]*mem_sleep_default=deep//g' "$GRUB_FILE"
+        sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/s/[[:space:]]*mem_sleep_default=deep//g' "$GRUB_FILE"
         sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/s/  */ /g' "$GRUB_FILE"
         sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT=" /GRUB_CMDLINE_LINUX_DEFAULT="/' "$GRUB_FILE"
+        sed -i "s/^GRUB_CMDLINE_LINUX_DEFAULT=' /GRUB_CMDLINE_LINUX_DEFAULT='/" "$GRUB_FILE"
         sed -i '/^GRUB_CMDLINE_LINUX_DEFAULT=/s/ "$/"/' "$GRUB_FILE"
+        sed -i "/^GRUB_CMDLINE_LINUX_DEFAULT=/s/ '\$/'/" "$GRUB_FILE"
         if command -v update-grub >/dev/null 2>&1; then
             update-grub
+        elif [ -x "/usr/sbin/update-grub" ]; then
+            /usr/sbin/update-grub
         elif command -v grub-mkconfig >/dev/null 2>&1; then
             grub-mkconfig -o /boot/grub/grub.cfg
         fi
@@ -410,7 +417,8 @@ install_all() {
 
     # Interactive reboot prompt only if running in a TTY and not suppressed
     if [ "$NO_REBOOT" = false ] && [ -t 0 ]; then
-        read -p "Would you like to reboot now to apply kernel changes? (y/N): " -n 1 -r
+        REPLY=""
+        read -p "Would you like to reboot now to apply kernel changes? (y/N): " -n 1 -r || REPLY=""
         echo
         if [[ $REPLY =~ ^[Yy]$ ]]; then
             echo "Rebooting system..."

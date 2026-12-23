@@ -259,32 +259,45 @@ generate_conky_config() {
     while [ $i -le "$CPU_CORES" ]; do
         local next=$((i + 1))
         if [ $next -le "$CPU_CORES" ]; then
-            cpu_cores_markup+="\${color1}C${i}: \${color5}\${cpu cpu${i}}% \${color0}\${cpubar cpu${i} ${cpu_bar_h},${cpu_bar_w}}\${goto ${cpu_goto}}\${color1}C${next}: \${color5}\${cpu cpu${next}}% \${color0}\${cpubar cpu${next} ${cpu_bar_h},${cpu_bar_w}}\n"
+            cpu_cores_markup+="\${color1}C${i}: \${color5}\${cpu cpu${i}}% \${color0}\${cpubar cpu${i} ${cpu_bar_h},${cpu_bar_w}}\${goto ${cpu_goto}}\${color1}C${next}: \${color5}\${cpu cpu${next}}% \${color0}\${cpubar cpu${next} ${cpu_bar_h},${cpu_bar_w}}"$'\n'
             i=$((i + 2))
         else
-            cpu_cores_markup+="\${color1}C${i}: \${color5}\${cpu cpu${i}}% \${color0}\${cpubar cpu${i} ${cpu_bar_h},${cpu_bar_w}}\n"
+            cpu_cores_markup+="\${color1}C${i}: \${color5}\${cpu cpu${i}}% \${color0}\${cpubar cpu${i} ${cpu_bar_h},${cpu_bar_w}}"$'\n'
             i=$((i + 1))
         fi
     done
 
     # Thermal sensor markup
     local thermal_cores_markup=""
-    if [ -f "/sys/class/hwmon/hwmon5/temp2_input" ] || [ "$CPU_TEMP_VAR" = "coretemp" ]; then
+    if [ "$CPU_TEMP_VAR" = "coretemp" ]; then
         thermal_cores_markup="\${color1}Individual Cores:\${alignr}\${color5}\${hwmon ${CPU_TEMP_VAR} temp 2}°C \${color1}|\${color5} \${hwmon ${CPU_TEMP_VAR} temp 3}°C \${color1}|\${color5} \${hwmon ${CPU_TEMP_VAR} temp 4}°C \${color1}|\${color5} \${hwmon ${CPU_TEMP_VAR} temp 5}°C"
     else
         thermal_cores_markup="\${color1}CPU Temp:\${alignr}\${color5}\${hwmon ${CPU_TEMP_VAR} temp 1}°C"
     fi
 
-    # Battery section markup (only if battery hardware exists or fallback)
+    # Battery section markup (auto-detect power_now vs current_now/voltage_now and energy_full vs charge_full)
     local battery_markup=""
     if [ -d "/sys/class/power_supply/${BATTERY_DEV}" ]; then
+        local bat_dir="/sys/class/power_supply/${BATTERY_DEV}"
+        local power_expr="N/A"
+        if [ -r "${bat_dir}/power_now" ]; then
+            power_expr="\${execi 5 awk 'NR==1{printf \"%.2f W\", (\$1<0?-\$1:\$1)/10^6}' ${bat_dir}/power_now 2>/dev/null}"
+        elif [ -r "${bat_dir}/current_now" ] && [ -r "${bat_dir}/voltage_now" ]; then
+            power_expr="\${execi 5 awk '{c=(\$1<0?-\$1:\$1)} END{if ((getline v < \"${bat_dir}/voltage_now\") > 0) printf \"%.2f W\", (c*v)/10^12}' ${bat_dir}/current_now 2>/dev/null}"
+        fi
+        local health_expr="N/A"
+        if [ -r "${bat_dir}/energy_full" ] && [ -r "${bat_dir}/energy_full_design" ]; then
+            health_expr="\${execi 60 awk '{f=\$1} END{if ((getline d < \"${bat_dir}/energy_full_design\") > 0 && d > 0) printf \"%.1f%% of design capacity\", (f/d)*100}' ${bat_dir}/energy_full 2>/dev/null}"
+        elif [ -r "${bat_dir}/charge_full" ] && [ -r "${bat_dir}/charge_full_design" ]; then
+            health_expr="\${execi 60 awk '{f=\$1} END{if ((getline d < \"${bat_dir}/charge_full_design\") > 0 && d > 0) printf \"%.1f%% of design capacity\", (f/d)*100}' ${bat_dir}/charge_full 2>/dev/null}"
+        fi
         battery_markup="\${color0}\${font ${font_sec}}⚡ POWER & BATTERY (${BATTERY_DEV}) \${hr ${hr_thick}}\${font}
 \${color1}Status:\${alignr}\${color5}\${battery_status ${BATTERY_DEV}} \${color1}(AC: \${acpiacadapter ${AC_DEV}})
 \${color1}Charge Level:\${alignr}\${color2}\${battery_percent ${BATTERY_DEV}}%
 \${color2}\${battery_bar ${bar_h},${bar_w} ${BATTERY_DEV}}
 \${color1}Estimated Remaining:\${alignr}\${color5}\${battery_time ${BATTERY_DEV}}
-\${color1}Power Draw:\${alignr}\${color3}\${execi 5 awk '{c=\$1} END{getline < \"/sys/class/power_supply/${BATTERY_DEV}/voltage_now\"; printf \"%.2f W\", (c*\$1)/10^12}' /sys/class/power_supply/${BATTERY_DEV}/current_now 2>/dev/null}
-\${color1}Battery Health:\${alignr}\${color2}\${execi 60 awk '{f=\$1} END{getline < \"/sys/class/power_supply/${BATTERY_DEV}/charge_full_design\"; printf \"%.1f%% of design capacity\", (f/\$1)*100}' /sys/class/power_supply/${BATTERY_DEV}/charge_full 2>/dev/null}
+\${color1}Power Draw:\${alignr}\${color3}${power_expr}
+\${color1}Battery Health:\${alignr}\${color2}${health_expr}
 "
     else
         battery_markup="\${color0}\${font ${font_sec}}⚡ POWER STATUS \${hr ${hr_thick}}\${font}
@@ -455,11 +468,9 @@ do_install() {
     # Stable user-space launcher symlink so autostart survives repo moves
     ln -sf "${SCRIPT_DIR}/Setup-Detailed-Conky.sh" "${USER_BIN_LINK}"
 
-    # Generate workspace config and user config
-    local local_conf="${SCRIPT_DIR}/conky.conf"
+    # Generate user config directly (do not dirty the git-tracked conky.conf template)
     log_info "Auditing hardware sensors & generating optimized configuration..."
-    generate_conky_config "${local_conf}"
-    cp -f "${local_conf}" "${USER_CONFIG_FILE}"
+    generate_conky_config "${USER_CONFIG_FILE}"
     log_success "Configuration installed to ${USER_CONFIG_FILE}"
 
     # Setup Universal Desktop Autostart & MX Linux Hook (with 3s login settle delay)
@@ -524,7 +535,7 @@ do_status() {
     print_banner
     echo -e "${BOLD}1. Process State:${NC}"
     local pids
-    pids=$(pgrep -x conky || true)
+    pids=$(pgrep -d, -x conky || true)
     if [ -n "$pids" ]; then
         echo -e "   Status:      ${GREEN}● RUNNING${NC}"
         echo -e "   PID(s):      ${CYAN}${pids}${NC}"

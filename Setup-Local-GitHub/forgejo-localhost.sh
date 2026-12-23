@@ -823,29 +823,29 @@ run_security_audit() {
   local issues=0
 
   log_info "Auditing Network Socket Bindings..."
-  # Audit HTTP Port
+  # Audit HTTP Port (inspect LOCAL LISTEN column only, and flag wildcard sockets even when 127.0.0.1 is also present)
   if command -v ss >/dev/null 2>&1; then
     local http_bind
-    http_bind="$(ss -tulpn 2>/dev/null | grep ":${HTTP_PORT}\b" || true)"
+    http_bind="$(ss -tlnH 2>/dev/null | awk -v p=":${HTTP_PORT}$" '$4 ~ p {print $4}' || true)"
     if [[ -n "$http_bind" ]]; then
-      if echo "$http_bind" | grep -q "127.0.0.1:${HTTP_PORT}"; then
-        log_ok "HTTP Socket: Bound strictly to 127.0.0.1:${HTTP_PORT} (NO external LAN access)"
-      elif echo "$http_bind" | grep -q "0.0.0.0\|::"; then
+      if echo "$http_bind" | grep -qE '^(0\.0\.0\.0|\*|\[::\]|::):'; then
         log_err "CRITICAL: HTTP Socket is listening on 0.0.0.0 or wildcard! External devices can access your forge!"
         issues=$((issues + 1))
+      elif echo "$http_bind" | grep -q "^127\.0\.0\.1:${HTTP_PORT}$"; then
+        log_ok "HTTP Socket: Bound strictly to 127.0.0.1:${HTTP_PORT} (NO external LAN access)"
       else
         log_info "HTTP Socket: $http_bind"
       fi
     fi
 
     local ssh_bind
-    ssh_bind="$(ss -tulpn 2>/dev/null | grep ":${SSH_PORT}\b" || true)"
+    ssh_bind="$(ss -tlnH 2>/dev/null | awk -v p=":${SSH_PORT}$" '$4 ~ p {print $4}' || true)"
     if [[ -n "$ssh_bind" ]]; then
-      if echo "$ssh_bind" | grep -q "127.0.0.1:${SSH_PORT}"; then
-        log_ok "SSH Socket: Bound strictly to 127.0.0.1:${SSH_PORT} (NO external LAN access)"
-      elif echo "$ssh_bind" | grep -q "0.0.0.0\|::"; then
+      if echo "$ssh_bind" | grep -qE '^(0\.0\.0\.0|\*|\[::\]|::):'; then
         log_err "CRITICAL: SSH Socket is listening on 0.0.0.0 or wildcard!"
         issues=$((issues + 1))
+      elif echo "$ssh_bind" | grep -q "^127\.0\.0\.1:${SSH_PORT}$"; then
+        log_ok "SSH Socket: Bound strictly to 127.0.0.1:${SSH_PORT} (NO external LAN access)"
       fi
     fi
   else
@@ -858,8 +858,8 @@ run_security_audit() {
     log_info "The instance has not been installed yet. Run '$0 install' first."
     return 0
   fi
-    # Check INSTALL_LOCK
-    if grep -q "INSTALL_LOCK = true" "$APP_INI"; then
+    # Check INSTALL_LOCK (anchored to uncommented line)
+    if grep -qE "^[[:space:]]*INSTALL_LOCK[[:space:]]*=[[:space:]]*true" "$APP_INI"; then
       log_ok "INSTALL_LOCK is true (Web installer wizard disabled)"
     else
       log_err "INSTALL_LOCK is NOT set to true! Web installer may be open!"
@@ -867,28 +867,28 @@ run_security_audit() {
     fi
 
     # Check DISABLE_REGISTRATION
-    if grep -q "DISABLE_REGISTRATION = true" "$APP_INI"; then
+    if grep -qE "^[[:space:]]*DISABLE_REGISTRATION[[:space:]]*=[[:space:]]*true" "$APP_INI"; then
       log_ok "DISABLE_REGISTRATION is true (Public registration blocked)"
     else
       log_warn "DISABLE_REGISTRATION is false (Public registration allowed via web)"
     fi
 
     # Check REQUIRE_SIGNIN_VIEW
-    if grep -q "REQUIRE_SIGNIN_VIEW = true" "$APP_INI"; then
+    if grep -qE "^[[:space:]]*REQUIRE_SIGNIN_VIEW[[:space:]]*=[[:space:]]*true" "$APP_INI"; then
       log_ok "REQUIRE_SIGNIN_VIEW is true (Anonymous visitors cannot view repos)"
     else
       log_warn "REQUIRE_SIGNIN_VIEW is not set to true. Public repository views permitted."
     fi
 
     # Check OFFLINE_MODE
-    if grep -q "OFFLINE_MODE = true" "$APP_INI"; then
+    if grep -qE "^[[:space:]]*OFFLINE_MODE[[:space:]]*=[[:space:]]*true" "$APP_INI"; then
       log_ok "OFFLINE_MODE is true (Zero external CDN/font connections)"
     else
       log_warn "OFFLINE_MODE is false. Assets may query external CDNs."
     fi
 
     # Check DISABLE_GRAVATAR
-    if grep -q "DISABLE_GRAVATAR = true" "$APP_INI"; then
+    if grep -qE "^[[:space:]]*DISABLE_GRAVATAR[[:space:]]*=[[:space:]]*true" "$APP_INI"; then
       log_ok "DISABLE_GRAVATAR is true (Avatar requests will not leak email hashes)"
     else
       log_warn "DISABLE_GRAVATAR is false. Gravatar could receive email hashes."
@@ -928,8 +928,10 @@ run_security_audit() {
 
   if [[ $issues -eq 0 ]]; then
     log_ok "${BOLD}AUDIT PASSED: The instance meets strict localhost privacy and security criteria.${RESET}"
+    return 0
   else
     log_err "${BOLD}AUDIT FAILED: $issues potential security issues detected above!${RESET}"
+    return 1
   fi
 }
 
