@@ -1280,11 +1280,19 @@ class MainWindow(QMainWindow):
                         f"<b style='color:{COLOR_RED}'>[SETTINGS ERROR]</b> {html.escape(item['title'])}: {html.escape(str(exc))}<br>"
                     )
 
-            for item, cmd, label in root_cmds:
+            if root_cmds:
+                labels_summary = ", ".join(f"{item['title']} -> {lbl}" for item, _, lbl in root_cmds)
                 self.append_console_html(
-                    f"<b style='color:{COLOR_CYAN}'>[SETTINGS]</b> Requesting root authorization for {html.escape(item['title'])} -> <b>{label}</b>...<br>"
+                    f"<b style='color:{COLOR_CYAN}'>[SETTINGS]</b> Requesting root authorization for {html.escape(labels_summary)}...<br>"
                 )
-                self.execute_shell_command(cmd, REPO_ROOT, item["id"])
+                if len(root_cmds) == 1:
+                    item, cmd, _ = root_cmds[0]
+                    self.execute_shell_command(cmd, REPO_ROOT, item["id"])
+                else:
+                    chained = " && ".join(
+                        " ".join(shlex.quote(arg) for arg in cmd) for _, cmd, _ in root_cmds
+                    )
+                    self.execute_shell_command(["pkexec", "bash", "-c", chained], REPO_ROOT, root_cmds[0][0]["id"])
 
             if user_applied > 0 and not root_cmds:
                 self.refresh_all_statuses()

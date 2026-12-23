@@ -78,8 +78,8 @@ Usage: ./setup-brightness.sh [OPTION]
 Options:
   --install, -i          Install dependencies (PySide6, xrandr, brightnessctl), executables,
                          desktop launchers, tray icons, and autostart hooks.
-  --fix-permissions, -p  Configure rootless hardware backlight permissions (udev rules,
-                         sysfs chmod, SUID brightnessctl) for antiX & MX Linux.
+  --fix-permissions, -p  Configure video-group hardware backlight permissions (udev rules,
+                         sysfs 0664 access) for antiX & MX Linux.
   --uninstall, -u        Cleanly remove application binaries, desktop shortcuts, and hooks.
   --status, -s           Display hardware diagnostic of displays, backlights & permissions.
   --test, -t             Run unit tests (safe bounds clamping, input sanitization, 0 telemetry).
@@ -93,6 +93,10 @@ Quick CLI Adjustments (once installed):
   brightness-control --hw-set 60         # Set laptop hardware backlight to 60%
   brightness-control --warmth 60         # Set night light / warmth to 60% (amber)
   brightness-control --preset night      # Apply preset: day, office, evening, night, ultradim
+  brightness-control --save-preset office # Save current values as default for 'office' preset
+  brightness-control --reset-presets     # Reset all presets back to factory defaults
+  brightness-control --save-profile 1    # Save current settings to Custom Profile slot 1 (or 2)
+  brightness-control --load-profile 1    # Load saved Custom Profile slot 1 (or 2)
   brightness-control --restore           # Silently restore saved settings on login
   brightness-control --list              # List connected displays & backlight devices
 
@@ -564,7 +568,11 @@ manage_autostart() {
                 fi
             elif [ -f "$AUTOSTART_SRC" ]; then
                 cp -f "$AUTOSTART_SRC" "$dst"
-                echo "Hidden=true" >> "$dst"
+                if grep -q '^Hidden=' "$dst"; then
+                    sed -i 's/^Hidden=.*/Hidden=true/' "$dst"
+                else
+                    echo "Hidden=true" >> "$dst"
+                fi
             fi
             print_info "Brightness restore set to MANUAL only ($dst Hidden=true)."
             ;;

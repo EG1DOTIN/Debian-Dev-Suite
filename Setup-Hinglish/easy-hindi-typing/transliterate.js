@@ -238,25 +238,98 @@
       candidates.push(phoneticBase);
     }
 
-    // 4. Common phonetic alternatives
-    if (cleanWord.startsWith('ri') && phoneticBase.startsWith('रि')) {
-      const rishiForm = 'ऋ' + phoneticBase.slice(2);
-      if (!candidates.includes(rishiForm) && candidates.length < 5) {
-        candidates.push(rishiForm);
+    // 4. Enhanced multi-candidate phonetic alternatives so users can pick "what it should be"
+    // 4a. Drop medial halants (e.g. 'faayda': फ़ाय्दा -> फ़ायदा / फायदा)
+    if (phoneticBase.includes(VIRAMA)) {
+      const noHalant = phoneticBase.replace(/्/g, '');
+      if (noHalant && !candidates.includes(noHalant)) {
+        candidates.push(noHalant);
       }
     }
-    // e.g. Anusvara variations (बिंदु vs चन्द्रबिंदु)
-    if (phoneticBase.includes('ं')) {
-      const chandra = phoneticBase.replace(/ं/g, 'ँ');
-      if (!candidates.includes(chandra) && candidates.length < 5) {
+    // 4b. Nukta-free standard alternatives (e.g. फ़->फ, ज़->ज, क़->क, ड़->ड)
+    if (/[फ़ज़क़ड़ढ़]/.test(phoneticBase)) {
+      const deNukta = phoneticBase
+        .replace(/फ़/g, 'फ')
+        .replace(/ज़/g, 'ज')
+        .replace(/क़/g, 'क')
+        .replace(/ड़/g, 'ड')
+        .replace(/ढ़/g, 'ढ');
+      if (!candidates.includes(deNukta)) {
+        candidates.push(deNukta);
+      }
+      if (deNukta.includes(VIRAMA)) {
+        const cleanDeNukta = deNukta.replace(/्/g, '');
+        if (!candidates.includes(cleanDeNukta)) {
+          candidates.push(cleanDeNukta);
+        }
+      }
+    }
+    // 4c. Initial 'ri' -> 'ऋ' + common 'sh' -> 'ष' / 'shri' -> 'श्री' alternatives
+    if (cleanWord.startsWith('ri') && phoneticBase.startsWith('रि')) {
+      const rishiForm = 'ऋ' + phoneticBase.slice(2);
+      if (!candidates.includes(rishiForm)) {
+        candidates.push(rishiForm);
+      }
+      if (rishiForm.includes('श')) {
+        const rishiRetro = rishiForm.replace(/श/g, 'ष');
+        if (!candidates.includes(rishiRetro)) {
+          candidates.push(rishiRetro);
+        }
+      }
+    }
+    if (cleanWord.startsWith('shri') && phoneticBase.startsWith('श्रि')) {
+      const shriLong = 'श्री' + phoneticBase.slice(4);
+      if (!candidates.includes(shriLong)) {
+        candidates.push(shriLong);
+      }
+    }
+    // 4d. Natural vowel-length alternatives for colloquial Hindi words
+    if (cleanWord.endsWith('a') && phoneticBase.includes(VIRAMA)) {
+      const noHalantAa = phoneticBase.replace(/्/g, '') + 'ा';
+      if (!candidates.includes(noHalantAa)) {
+        candidates.push(noHalantAa);
+      }
+      const deNuktaAa = noHalantAa.replace(/फ़/g, 'फ').replace(/ज़/g, 'ज').replace(/क़/g, 'क');
+      if (!candidates.includes(deNuktaAa)) {
+        candidates.push(deNuktaAa);
+      }
+    }
+    if (cleanWord.endsWith('ar') && phoneticBase.endsWith('र') && phoneticBase.length >= 3) {
+      const beforeLast = phoneticBase.slice(0, -1);
+      if (!beforeLast.endsWith('ा') && !isVowelChar(beforeLast[beforeLast.length - 1])) {
+        const withMedialAa = beforeLast + 'ा' + 'र';
+        if (!candidates.includes(withMedialAa)) {
+          candidates.push(withMedialAa);
+        }
+      }
+    }
+    if (cleanWord.endsWith('an') && phoneticBase.endsWith('न') && phoneticBase.length >= 3) {
+      const beforeLast = phoneticBase.slice(0, -1);
+      if (!beforeLast.endsWith('ा') && !isVowelChar(beforeLast[beforeLast.length - 1])) {
+        const withMedialAa = beforeLast + 'ा' + 'न';
+        if (!candidates.includes(withMedialAa)) {
+          candidates.push(withMedialAa);
+        }
+        if (withMedialAa.startsWith('श्रि')) {
+          const shriAan = 'श्री' + withMedialAa.slice(4);
+          if (!candidates.includes(shriAan)) {
+            candidates.push(shriAan);
+          }
+        }
+      }
+    }
+    // 4e. Anusvara variations (बिंदु vs चन्द्रबिंदु)
+    if (phoneticBase.includes(ANUSVARA)) {
+      const chandra = phoneticBase.replace(/ं/g, CHANDRABINDU);
+      if (!candidates.includes(chandra)) {
         candidates.push(chandra);
       }
     }
 
-    // Long vs short vowel variations (e.g. ा vs standalone)
-    if (cleanWord.endsWith('a') && !phoneticBase.endsWith('ा')) {
+    // 4f. Long vs short final vowel variations (never append 'ा' to an independent vowel like 'अ')
+    if (cleanWord.endsWith('a') && phoneticBase.length > 0 && !phoneticBase.endsWith('ा') && !isVowelChar(phoneticBase[phoneticBase.length - 1])) {
       const withAa = phoneticBase + 'ा';
-      if (!candidates.includes(withAa) && candidates.length < 5) {
+      if (!candidates.includes(withAa)) {
         candidates.push(withAa);
       }
     }
@@ -266,7 +339,7 @@
       candidates.push(rawWord);
     }
 
-    return candidates.slice(0, 6);
+    return candidates.slice(0, 10);
   }
 
   // Export to global scope

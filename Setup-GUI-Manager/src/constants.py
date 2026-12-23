@@ -6,6 +6,8 @@ and Qt stylesheet definitions for Debian Dev Suite Manager.
 import getpass
 import json
 import os
+import stat
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, Tuple
 
@@ -16,16 +18,37 @@ REPO_ROOT = SCRIPT_DIR.parent
 
 def ensure_xdg_runtime_dir() -> None:
     """
-    Guarantee a valid XDG_RUNTIME_DIR directory (0700) so Qt / PySide6
-    starts reliably on minimal SysVinit, antiX, or MX Linux sessions.
+    Guarantee a verified user-owned XDG_RUNTIME_DIR (0700) so Qt / PySide6
+    starts reliably on minimal SysVinit, antiX, or MX Linux sessions without /tmp hijacking.
     """
-    if "XDG_RUNTIME_DIR" not in os.environ or not os.path.exists(os.environ["XDG_RUNTIME_DIR"]):
-        temp_runtime = f"/tmp/runtime-{os.getuid()}"
+    uid = os.getuid()
+    existing = os.environ.get("XDG_RUNTIME_DIR", "")
+    if existing:
         try:
-            os.makedirs(temp_runtime, mode=0o700, exist_ok=True)
-            os.environ["XDG_RUNTIME_DIR"] = temp_runtime
-        except Exception:
+            st = os.lstat(existing)
+            if stat.S_ISDIR(st.st_mode) and st.st_uid == uid and (stat.S_IMODE(st.st_mode) & 0o077) == 0:
+                return
+        except OSError:
             pass
+
+    temp_runtime = f"/tmp/runtime-{uid}"
+    try:
+        try:
+            st = os.lstat(temp_runtime)
+            if stat.S_ISDIR(st.st_mode) and st.st_uid == uid:
+                os.chmod(temp_runtime, 0o700)
+                os.environ["XDG_RUNTIME_DIR"] = temp_runtime
+                return
+        except FileNotFoundError:
+            os.mkdir(temp_runtime, 0o700)
+            os.chmod(temp_runtime, 0o700)
+            os.environ["XDG_RUNTIME_DIR"] = temp_runtime
+            return
+        fallback = tempfile.mkdtemp(prefix=f"runtime-{uid}-")
+        os.chmod(fallback, 0o700)
+        os.environ["XDG_RUNTIME_DIR"] = fallback
+    except OSError:
+        pass
 
 
 def load_suite_version() -> str:
@@ -133,18 +156,30 @@ def load_gui_prefs(prefs_path: Path = GUI_PREFS_FILE) -> Dict[str, Any]:
 
 
 def save_gui_prefs(prefs: Dict[str, Any], prefs_path: Path = GUI_PREFS_FILE) -> bool:
-    """Persist zoom/console UI preferences atomically with 0600 permissions."""
+    """Persist zoom/console UI preferences atomically with 0600 permissions using mkstemp."""
     clean = _clamp_gui_prefs(prefs)
+    tmp_path = ""
     try:
         prefs_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = prefs_path.with_suffix(".json.tmp")
-        fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(clean, handle, indent=2)
-        os.chmod(str(tmp_path), 0o600)
-        os.replace(str(tmp_path), str(prefs_path))
+        fd, tmp_path = tempfile.mkstemp(dir=str(prefs_path.parent), prefix=".gui_manager.", suffix=".tmp")
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(clean, handle, indent=2)
+        except Exception:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+        os.replace(tmp_path, str(prefs_path))
         return True
     except Exception:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
         return False
 
 # Monogram Developer Badges (Native Vector Colors - High-Contrast Dark UI Palette)

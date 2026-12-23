@@ -276,16 +276,57 @@ def launch_gui() -> None:
                 banner_layout.addWidget(fix_btn)
                 main_layout.addWidget(self.perm_banner)
 
-            preset_group = QGroupBox("⚡ Quick Presets")
-            preset_layout = QHBoxLayout(preset_group)
+            self.preset_buttons: Dict[str, QPushButton] = {}
+            preset_group = QGroupBox("⚡ Quick Presets (Customizable Defaults)")
+            preset_outer = QVBoxLayout(preset_group)
+            preset_outer.setSpacing(6)
+            preset_layout = QHBoxLayout()
             preset_layout.setSpacing(8)
-            for key, preset in PRESETS.items():
+            effective_presets = ProfileManager.get_effective_presets()
+            for key, preset in effective_presets.items():
                 btn = QPushButton(preset["name"])
                 btn.setProperty("class", "preset-btn")
                 btn.setToolTip(preset["desc"])
                 btn.clicked.connect(lambda checked=False, k=key: self.apply_preset(k))
                 preset_layout.addWidget(btn)
+                self.preset_buttons[key] = btn
+            preset_outer.addLayout(preset_layout)
+
+            # Separate Custom Profile Slots (Profile 1 & Profile 2) + Preset Default Controls
+            profile_row = QHBoxLayout()
+            profile_row.setSpacing(6)
+            self.load_p1_btn = QPushButton("▶ Profile 1")
+            self.load_p1_btn.setToolTip("Apply saved Custom Profile 1")
+            self.load_p1_btn.clicked.connect(lambda: self.load_custom_profile("1"))
+            save_p1_btn = QPushButton("Save P1")
+            save_p1_btn.setToolTip("Save current sliders into Custom Profile 1")
+            save_p1_btn.clicked.connect(lambda: self.save_custom_profile("1"))
+
+            self.load_p2_btn = QPushButton("▶ Profile 2")
+            self.load_p2_btn.setToolTip("Apply saved Custom Profile 2")
+            self.load_p2_btn.clicked.connect(lambda: self.load_custom_profile("2"))
+            save_p2_btn = QPushButton("Save P2")
+            save_p2_btn.setToolTip("Save current sliders into Custom Profile 2")
+            save_p2_btn.clicked.connect(lambda: self.save_custom_profile("2"))
+
+            save_preset_btn = QPushButton("⚙ Set Preset Default")
+            save_preset_btn.setToolTip("Save current slider values as the default for Daylight, Office, Evening, Night, or Ultra-Dim")
+            save_preset_btn.clicked.connect(self.save_as_preset_default)
+
+            reset_presets_btn = QPushButton("↺ Reset Presets")
+            reset_presets_btn.setToolTip("Restore all preset defaults to factory values")
+            reset_presets_btn.clicked.connect(self.reset_preset_defaults)
+
+            profile_row.addWidget(self.load_p1_btn)
+            profile_row.addWidget(save_p1_btn)
+            profile_row.addWidget(self.load_p2_btn)
+            profile_row.addWidget(save_p2_btn)
+            profile_row.addStretch()
+            profile_row.addWidget(save_preset_btn)
+            profile_row.addWidget(reset_presets_btn)
+            preset_outer.addLayout(profile_row)
             main_layout.addWidget(preset_group)
+            self._refresh_custom_profile_buttons()
 
             self.tabs = QTabWidget()
             if not self.displays:
@@ -565,11 +606,125 @@ def launch_gui() -> None:
                     if w[slider_key] != self.sender():
                         _set_slider_silently(w[slider_key], w[label_key], val, f"{gamma_val:.2f}")
 
-        def apply_preset(self, preset_key: str) -> None:
-            """Apply one of the named presets (day, office, evening, night, ultradim)."""
-            if preset_key not in PRESETS:
+        def _collect_current_profile(self) -> Dict:
+            """Snapshot current link mode, hardware backlight, and per-display sliders."""
+            profile: Dict = {"link_displays": self.link_checkbox.isChecked(), "displays": {}}
+            if self.hw_devices:
+                first_name = self.displays[0]["name"] if self.displays else ""
+                if first_name in self.display_widgets and "hw_slider" in self.display_widgets[first_name]:
+                    profile["hw_backlight"] = self.display_widgets[first_name]["hw_slider"].value()
+                else:
+                    profile["hw_backlight"] = self.hw_devices[0]["percent"]
+
+            for disp in self.displays:
+                profile["displays"][disp["name"]] = {
+                    "brightness": disp["brightness"],
+                    "warmth": disp.get("warmth", 0),
+                    "gamma": list(disp["gamma"]),
+                }
+            return profile
+
+        def _refresh_preset_tooltips(self) -> None:
+            effective = ProfileManager.get_effective_presets()
+            for key, btn in getattr(self, "preset_buttons", {}).items():
+                if key in effective:
+                    btn.setToolTip(effective[key]["desc"])
+
+        def _refresh_custom_profile_buttons(self) -> None:
+            for slot, btn in (("1", self.load_p1_btn), ("2", self.load_p2_btn)):
+                data = ProfileManager.get_saved_slot(slot)
+                if data:
+                    label = data.get("label") or f"Profile {slot}"
+                    hw_str = f" | HW {data['hw_backlight']}%" if "hw_backlight" in data else ""
+                    btn.setText(f"▶ {label}")
+                    btn.setToolTip(f"Apply saved {label}{hw_str}")
+                    btn.setEnabled(True)
+                else:
+                    btn.setText(f"▶ Profile {slot} (empty)")
+                    btn.setToolTip(f"No settings saved yet — click 'Save P{slot}' first")
+                    btn.setEnabled(False)
+
+        def save_custom_profile(self, slot: str) -> None:
+            """Save current slider state into independent Custom Profile slot 1 or 2."""
+            data = self._collect_current_profile()
+            if ProfileManager.save_slot(slot, data, label=f"Profile {slot}"):
+                self._refresh_custom_profile_buttons()
+                QMessageBox.information(
+                    self,
+                    f"Profile {slot} Saved",
+                    f"Saved current brightness, warmth, and gamma settings to Custom Profile {slot}.",
+                    QMessageBox.StandardButton.Ok,
+                )
+            else:
+                QMessageBox.warning(self, "Save Error", f"Failed to save Custom Profile {slot}.")
+
+        def load_custom_profile(self, slot: str) -> None:
+            """Load and apply independent Custom Profile slot 1 or 2."""
+            data = ProfileManager.get_saved_slot(slot)
+            if not data:
+                QMessageBox.information(
+                    self,
+                    f"Profile {slot} Empty",
+                    f"Custom Profile {slot} has no saved settings yet. Adjust sliders and click 'Save P{slot}'.",
+                )
                 return
-            preset = PRESETS[preset_key]
+            self.apply_saved_dict(data)
+
+        def save_as_preset_default(self) -> None:
+            """Save current slider values as the new default for one of the built-in presets."""
+            from PySide6.QtWidgets import QInputDialog
+
+            keys = list(PRESETS.keys())
+            labels = [f"{PRESETS[k]['name']} ({k})" for k in keys]
+            choice, ok = QInputDialog.getItem(
+                self,
+                "Save Preset Default",
+                "Update default values for which preset using the current slider levels?",
+                labels,
+                0,
+                False,
+            )
+            if not ok or not choice:
+                return
+            idx = labels.index(choice)
+            preset_key = keys[idx]
+            cur = self._collect_current_profile()
+            hw_pct = int(cur.get("hw_backlight", self.hw_devices[0]["percent"] if self.hw_devices else 100))
+            if self.displays:
+                primary = self.displays[0]
+                sw_pct = int(round(primary["brightness"] * 100))
+                warmth = int(primary.get("warmth", 0))
+            else:
+                sw_pct = PRESETS[preset_key]["software_pct"]
+                warmth = PRESETS[preset_key]["warmth"]
+
+            if ProfileManager.save_preset_override(preset_key, sw_pct, hw_pct, warmth):
+                self._refresh_preset_tooltips()
+                QMessageBox.information(
+                    self,
+                    "Preset Updated",
+                    f"Updated default values for {PRESETS[preset_key]['name']}:\n"
+                    f"Software: {sw_pct}% | HW Backlight: {hw_pct}% | Warmth: {warmth}%",
+                )
+            else:
+                QMessageBox.warning(self, "Save Error", "Failed to save preset default.")
+
+        def reset_preset_defaults(self) -> None:
+            """Restore all preset defaults (Daylight, Office, Evening, Night, Ultra-Dim) to factory values."""
+            if ProfileManager.reset_preset_overrides():
+                self._refresh_preset_tooltips()
+                QMessageBox.information(
+                    self,
+                    "Presets Reset",
+                    "All preset defaults have been restored to factory values.",
+                )
+
+        def apply_preset(self, preset_key: str) -> None:
+            """Apply one of the named presets (uses user-customized defaults if saved)."""
+            effective = ProfileManager.get_effective_presets()
+            if preset_key not in effective:
+                return
+            preset = effective[preset_key]
             soft_pct = preset["software_pct"]
             hw_pct = preset["hw_pct"]
             warmth = preset["warmth"]
@@ -595,22 +750,8 @@ def launch_gui() -> None:
 
         def save_current_profile(self) -> None:
             """Persist current sliders to config.json for login autostart restore."""
-            profile: Dict = {"link_displays": self.link_checkbox.isChecked(), "displays": {}}
-            if self.hw_devices:
-                first_name = self.displays[0]["name"] if self.displays else ""
-                if first_name in self.display_widgets and "hw_slider" in self.display_widgets[first_name]:
-                    profile["hw_backlight"] = self.display_widgets[first_name]["hw_slider"].value()
-                else:
-                    profile["hw_backlight"] = 100
-
-            for disp in self.displays:
-                profile["displays"][disp["name"]] = {
-                    "brightness": disp["brightness"],
-                    "warmth": disp.get("warmth", 0),
-                    "gamma": disp["gamma"],
-                }
-
-            if ProfileManager.save_profile(profile):
+            profile = self._collect_current_profile()
+            if ProfileManager.save_default_profile(profile):
                 QMessageBox.information(
                     self,
                     "Profile Saved",
@@ -634,11 +775,28 @@ def launch_gui() -> None:
 
             disp_map = data.get("displays", {})
             for disp in self.displays:
-                if disp["name"] in disp_map:
+                if disp["name"] in disp_map and isinstance(disp_map[disp["name"]], dict):
                     cfg = disp_map[disp["name"]]
-                    bright = cfg.get("brightness", 1.0)
-                    warmth = cfg.get("warmth", 0)
-                    gamma = cfg.get("gamma", [1.0, 1.0, 1.0])
+                    try:
+                        bright = max(MIN_SOFTWARE_BRIGHTNESS, min(MAX_SOFTWARE_BRIGHTNESS, float(cfg.get("brightness", 1.0))))
+                    except (TypeError, ValueError):
+                        bright = 1.0
+                    try:
+                        warmth = max(0, min(100, int(cfg.get("warmth", 0))))
+                    except (TypeError, ValueError):
+                        warmth = 0
+                    raw_gamma = cfg.get("gamma", [1.0, 1.0, 1.0])
+                    if isinstance(raw_gamma, (list, tuple)) and len(raw_gamma) == 3:
+                        try:
+                            gamma = [
+                                max(MIN_GAMMA, min(MAX_GAMMA, float(raw_gamma[0]))),
+                                max(MIN_GAMMA, min(MAX_GAMMA, float(raw_gamma[1]))),
+                                max(MIN_GAMMA, min(MAX_GAMMA, float(raw_gamma[2]))),
+                            ]
+                        except (TypeError, ValueError):
+                            gamma = [1.0, 1.0, 1.0]
+                    else:
+                        gamma = [1.0, 1.0, 1.0]
                     disp["brightness"] = bright
                     disp["warmth"] = warmth
                     disp["gamma"] = list(gamma)
@@ -704,6 +862,12 @@ def launch_gui() -> None:
                 act = QAction(preset["name"], self)
                 act.triggered.connect(lambda checked=False, k=key: self.apply_preset(k))
                 tray_menu.addAction(act)
+
+            tray_menu.addSeparator()
+            for slot in ("1", "2"):
+                p_act = QAction(f"Load Custom Profile {slot}", self)
+                p_act.triggered.connect(lambda checked=False, s=slot: self.load_custom_profile(s))
+                tray_menu.addAction(p_act)
 
             tray_menu.addSeparator()
             save_act = QAction("Save Default Profile", self)

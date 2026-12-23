@@ -96,10 +96,10 @@ class BatteryReader:
         return True, "TLP installed"
 
     @classmethod
-    def read(cls, power_supply_dir: Path = POWER_SUPPLY_DIR) -> BatteryStatus:
+    def read(cls, power_supply_dir: Path = POWER_SUPPLY_DIR, include_tlp: bool = True) -> BatteryStatus:
         """Read all sysfs Battery devices and compute combined capacity & state."""
         if not power_supply_dir.is_dir():
-            tlp_ok, tlp_msg = cls.query_tlp_summary()
+            tlp_ok, tlp_msg = cls.query_tlp_summary() if include_tlp else (False, "")
             return BatteryStatus(False, [], None, "Unknown", False, None, tlp_ok, tlp_msg)
 
         batteries: List[Dict[str, object]] = []
@@ -138,7 +138,7 @@ class BatteryReader:
             })
 
         ac_online = cls._read_ac_online(power_supply_dir)
-        tlp_ok, tlp_msg = cls.query_tlp_summary()
+        tlp_ok, tlp_msg = cls.query_tlp_summary() if include_tlp else (False, "")
 
         if not batteries:
             return BatteryStatus(False, [], None, "Unknown", ac_online, None, tlp_ok, tlp_msg)

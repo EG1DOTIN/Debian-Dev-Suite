@@ -14,7 +14,7 @@ class AutostartManager:
 
     AUTOSTART_ITEMS: List[Dict[str, Any]] = [
         {
-            "id": "detailed-conky",
+            "id": "detailed-conkey",
             "title": "Conky System Monitor",
             "group": "Desktop & Hardware",
             "desc": "Desktop stats overlay (starts with 3s login settle delay)",
@@ -94,7 +94,7 @@ class AutostartManager:
             "desktop_default": False,
         },
         {
-            "id": "local-github",
+            "id": "forgejo",
             "title": "Forgejo Localhost Git",
             "group": "Local Services & Sync",
             "desc": "Starts private 127.0.0.1:3000 Git service automatically via systemd --user",

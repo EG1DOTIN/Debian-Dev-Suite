@@ -35,28 +35,33 @@ class DisplayManager:
 
             current_disp = None
             for line in res.stdout.splitlines():
-                match = re.match(r"^([A-Za-z0-9_\-]+)\s+connected(?:\s+(primary))?", line)
-                if match:
-                    name = match.group(1)
+                conn_match = re.match(r"^([A-Za-z0-9_\-]+)\s+(dis)?connected(?:\s+(primary))?", line)
+                if conn_match:
+                    if conn_match.group(2):
+                        current_disp = None
+                        continue
+                    name = conn_match.group(1)
                     if NAME_REGEX.match(name):
                         current_disp = {
                             "name": name,
-                            "primary": bool(match.group(2)),
+                            "primary": bool(conn_match.group(3)),
                             "brightness": 1.0,
                             "gamma": [1.0, 1.0, 1.0],
                             "warmth": 0,
                         }
                         displays.append(current_disp)
-                elif current_disp and "Brightness:" in line:
+                    else:
+                        current_disp = None
+                elif current_disp and re.match(r"^\s+Brightness:\s*", line):
                     try:
-                        b_val = float(line.split(":")[1].strip())
+                        b_val = float(line.split(":", 1)[1].strip())
                         current_disp["brightness"] = max(
                             MIN_SOFTWARE_BRIGHTNESS,
                             min(MAX_SOFTWARE_BRIGHTNESS, b_val),
                         )
                     except ValueError:
                         pass
-                elif current_disp and "Gamma:" in line:
+                elif current_disp and re.match(r"^\s+Gamma:\s*", line):
                     try:
                         g_parts = line.split(":", 1)[1].strip().split(":")
                         if len(g_parts) == 3:
