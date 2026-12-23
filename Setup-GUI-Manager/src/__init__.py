@@ -6,7 +6,7 @@ Submodules:
     ansi: ANSIColorConverter for terminal ANSI escape translation to HTML.
     system_inspector: SystemInspector & SysInfoWorker for hardware/OS diagnostics.
     module_detector: ModuleDetector & StatusAuditWorker for rootless module status checks.
-    modules_catalog: MODULES_CONFIG registry covering all 21 suite modules.
+    modules_catalog: MODULES_CONFIG registry covering all 24 suite modules.
     autostart: AutostartManager for per-application Auto-Start vs Manual preferences.
     widgets: CleanNoFocusProxyStyle & ModuleCardWidget card component.
     dialogs: ModuleDetailsDialog & SettingsDialog modal dialogs.

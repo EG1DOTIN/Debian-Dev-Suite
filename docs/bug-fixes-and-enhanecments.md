@@ -14,7 +14,7 @@ Comprehensive, concise summary of all fixes, security/privacy hardening, rule-co
   - Upgraded to `set -euo pipefail`, added `PKEXEC_UID`/`SUDO_USER` home resolution, Pandoc `<3.0` `--self-contained` fallback, non-root `--install` destination fixes, private `~/.cache/pandoc-md-viewer` previews instead of `/tmp`, `[ -t 0 ]` prompt guard on `--uninstall`, and accurate `show_status()`.
 - **LibreChat Custom Viewer** — [Setup-Libre-Chat/index.html](../Setup-Libre-Chat/index.html)
   - Added `escapeHtmlAttr()` and `sanitizeImageSrc()` in `openImageInViewerTab()`, revoked temporary blob URLs with `URL.revokeObjectURL()`, and removed a stray `</style>` tag.
-- **Easy Hindi Typing HTTP Server** — [Setup-Hinglish/easy-hindi-typing/server.py](../Setup-Hinglish/easy-hindi-typing/server.py)
+- **Easy Hindi Typing HTTP Server** — [Setup-Hinglish/src/handler.py](../Setup-Hinglish/src/handler.py) (formerly `easy-hindi-typing/server.py`)
   - Switched to `ThreadingHTTPServer`, blocked internal/hidden paths (`_is_forbidden_path()` for `server.py`, `.desktop`, dotfiles, `__pycache__`, `.pyc`, and out-of-root symlinks), disabled directory listings (`403`), enforced an offline `Content-Security-Policy` header, added non-loopback `--host` warning, and verified `is_easy_hindi_instance()` before reusing an active port.
 - **Developer Tools Installer** — [Setup-Dev-Tools/setup-dev-tools.sh](../Setup-Dev-Tools/setup-dev-tools.sh)
   - Upgraded both main script and generated `ai` helper to `set -euo pipefail`; removed `sudo -u ... curl | sh` privilege mistakes on `uv`/`fnm`/`zoxide` in favor of `mktemp -d` + `run_as_target_user`; replaced static `/tmp/*.tar.gz` archives with private `mktemp -d` + `curl -fsSL`; added `.bashrc` backups, Docker dual-init (`systemd` & `update-rc.d`) support, `[ -t 0 ]`/`-y` flags, and ownership fixes under `sudo`/`pkexec`.
@@ -27,7 +27,7 @@ Comprehensive, concise summary of all fixes, security/privacy hardening, rule-co
 
 - **GUI Manager Launcher & Docs** — [Setup-GUI-Manager/setup-manager.sh](../Setup-GUI-Manager/setup-manager.sh), [Setup-GUI-Manager/README.md](../Setup-GUI-Manager/README.md)
   - Fixed `PKEXEC_UID` ownership handling, unbound `$DISPLAY` under `set -u`, unbacked `.desktop` edits (now uses `cp -p` backup + Python path update), non-root guard in `--uninstall`, clean arg forwarding, and `README.md` counts/ports (`17` modules, port `8765`).
-- **GUI Manager PySide6 App** — [Setup-GUI-Manager/setup-manager.py](../Setup-GUI-Manager/setup-manager.py)
+- **GUI Manager PySide6 App** — [Setup-GUI-Manager/main.py](../Setup-GUI-Manager/main.py) (formerly `setup-manager.py`)
   - Moved startup hardware inspection and all module status checks to background `QThread` workers (`SysInfoWorker`, `StatusAuditWorker`) so the UI never freezes.
   - Fixed `ANSIColorConverter.to_html()` reset/style chaining (`\033[0;32m`) and whitespace preservation (`white-space:pre-wrap`); capped live console history (`setMaximumBlockCount(5000)`); handled `QProcess.errorOccurred`, `closeEvent`, empty Enter in `send_terminal_input()`, `pkexec` argument preservation, and race-free `stop_current_process()`.
   - Fixed false-positive module status checks (`LibreChat`, `Brightness`, `Hinglish`), added `:8080` server detection for `llama-cpp`, aligned `MODULES_CONFIG` root flags/URLs (`8765` for Hinglish, `--status` for `llama-cpp-legacy`), escaped dialog HTML, computed header/category totals dynamically (`17`), removed `shell=True` in GUI launch, and added `argparse` `--version`/`--help`.
@@ -38,7 +38,7 @@ Comprehensive, concise summary of all fixes, security/privacy hardening, rule-co
 
 ## 3. Brightness Controller & Hinglish Engine
 
-- **Brightness GUI/CLI** — [Setup-Brightness/brightness-controller.py](../Setup-Brightness/brightness-controller.py), [Setup-Brightness/setup-brightness.sh](../Setup-Brightness/setup-brightness.sh)
+- **Brightness GUI/CLI** — [Setup-Brightness/main.py](../Setup-Brightness/main.py) (formerly `brightness-controller.py`), [Setup-Brightness/setup-brightness.sh](../Setup-Brightness/setup-brightness.sh)
   - Fixed missing `Path` import in `launch_gui()`, `Gamma:` `split(":", 1)`, tray mouse-wheel `eventFilter`, multi-display sync in `on_rgb_slider_changed()`, clamped software label sync on hardware-fallback dimming, `blockSignals` + full restore in `apply_saved_dict()`, safe window minimization when no tray exists, headless `--hw-*` CLI support without X11 `$DISPLAY`, atomic `0o600` profile writes, `shutil.which()`, and argument-array `pkexec` instead of `shell=True`.
   - Updated setup script to use `TARGET_HOME`, standard XDG icon directories, `importlib` module tests, `/etc/init.d/brightness` timestamped backups, `[ -t 0 ]`/`--yes` uninstall safety, and resolved `.desktop` `Exec=` paths for user-local installs.
 - **Hinglish Engine & Launchers** — [transliterate.js](../Setup-Hinglish/easy-hindi-typing/transliterate.js), [words.js](../Setup-Hinglish/easy-hindi-typing/words.js), [app.js](../Setup-Hinglish/easy-hindi-typing/app.js), [easy-hindi-typing.sh](../Setup-Hinglish/easy-hindi-typing.sh), [hinglish-to-hindi-typing.sh](../Setup-Hinglish/hinglish-to-hindi-typing.sh), [test_suite.sh](../Setup-Hinglish/test_suite.sh)

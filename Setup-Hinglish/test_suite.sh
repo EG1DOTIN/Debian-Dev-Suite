@@ -101,12 +101,13 @@ run_test "Hinglish regression: gyaan/faayda/kanoon/priya/rishi/shriman/Tamatar" 
   const engine = require(\"${APP_DIR}/transliterate.js\");
   const checks = [
     [\"gyaan\", \"ज्ञान\"],
-    [\"faayda\", \"फ़ाय्दा\"],
+    [\"faayda\", \"फ़ायदा\"],
+    [\"faayda\", \"फायदा\"],
     [\"kaanoon\", \"कानून\"],
     [\"kanoon\", \"कनून\"],
     [\"priya\", \"प्रिया\"],
-    [\"rishi\", \"ऋशि\"],
-    [\"shriman\", \"श्रिमन\"],
+    [\"rishi\", \"ऋषि\"],
+    [\"shriman\", \"श्रीमान\"],
     [\"Tamatar\", \"टमतर\"]
   ];
   for (const [word, expected] of checks) {
@@ -116,7 +117,26 @@ run_test "Hinglish regression: gyaan/faayda/kanoon/priya/rishi/shriman/Tamatar" 
       process.exit(1);
     }
   }
+  if (engine.getSuggestions(\"a\").includes(\"अा\")) {
+    console.error(\"Invalid matra sequence for a\");
+    process.exit(1);
+  }
 '"
+
+run_test "handler.py blocks URL-encoded and double-encoded path bypasses" "PYTHONDONTWRITEBYTECODE=1 python3 -c '
+import sys
+sys.path.insert(0, \"${SCRIPT_DIR}\")
+from src.handler import create_handler_class
+H = create_handler_class(\"${APP_DIR}\")
+for bad in (\"/main.%70y\", \"/%73rc/config.%70y\", \"/%5f_pycache__/x\", \"/%2eenv\", \"/%252eenv\"):
+    o = object.__new__(H); o.path = bad; o.directory = H.web_directory
+    assert o._is_forbidden_path(), bad
+for ok in (\"/index.html\", \"/style.css\"):
+    o = object.__new__(H); o.path = ok; o.directory = H.web_directory
+    assert not o._is_forbidden_path(), ok
+'"
+
+run_test "server.py refuses non-loopback host binding (0.0.0.0)" "! python3 \"${SCRIPT_DIR}/main.py\" --host 0.0.0.0 --no-browser >/dev/null 2>&1"
 
 # 5. DOM & File Integrity
 run_test "index.html has editorArea textarea" "grep -q 'id=\"editorArea\"' ${APP_DIR}/index.html"

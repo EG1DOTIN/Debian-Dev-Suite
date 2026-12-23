@@ -4,7 +4,7 @@ Debian Dev Suite Manager — Main Entrypoint
 Part of the Debian Dev Suite
 
 Master Graphical Control Center built with PySide6 (Qt6 Official LGPLv3).
-Provides live asynchronous status inspection for all 21 suite modules, one-click
+Provides live asynchronous status inspection for all 24 suite modules, one-click
 installs/uninstalls, embedded ANSI terminal output, and per-app startup Settings.
 
 Run:
