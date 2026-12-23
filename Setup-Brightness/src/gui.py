@@ -5,6 +5,7 @@ PySide6 (Qt6 LGPLv3) desktop GUI and system tray controller for Setup-Brightness
 import fcntl
 import os
 import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -192,6 +193,27 @@ def _acquire_single_instance_lock(lock_path: Optional[Path] = None):
     return fd
 
 
+def _signal_existing_instance(lock_path: Path, cmdline_markers: tuple[str, ...]) -> bool:
+    """Send SIGUSR1 to the already-running PID stored in lock_path if cmdline matches."""
+    try:
+        pid = int(lock_path.read_text(encoding="ascii").strip().splitlines()[0])
+    except (OSError, ValueError, IndexError):
+        return False
+    if pid <= 0 or pid == os.getpid():
+        return False
+    try:
+        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", errors="ignore")
+    except OSError:
+        return False
+    if not any(marker in cmdline for marker in cmdline_markers):
+        return False
+    try:
+        os.kill(pid, signal.SIGUSR1)
+        return True
+    except OSError:
+        return False
+
+
 def launch_gui() -> None:
     """Initialize PySide6 QApplication, display sliders, and system tray controller."""
     module_dir = Path(__file__).resolve().parent.parent
@@ -235,32 +257,18 @@ def launch_gui() -> None:
     app.setQuitOnLastWindowClosed(False)
     app.setStyleSheet(DARK_STYLE)
 
-    # Single-instance guard: prevent duplicate tray icons & raise existing window instead
-    server_name = f"debian-dev-suite-brightness-{os.getuid()}"
-    try:
-        from PySide6.QtNetwork import QLocalServer, QLocalSocket
-    except ImportError:
-        QLocalServer = None
-        QLocalSocket = None
-
-    lock_fd = _acquire_single_instance_lock()
+    # Single-instance guard (zero extra deps: flock + POSIX SIGUSR1 — works without QtNetwork)
+    lock_path = Path(CONFIG_DIR) / "gui.lock"
+    lock_fd = _acquire_single_instance_lock(lock_path)
     if lock_fd is False:
-        if QLocalSocket is not None:
-            sock = QLocalSocket()
-            sock.connectToServer(server_name)
-            if sock.waitForConnected(400):
-                sock.write(b"show")
-                sock.waitForBytesWritten(400)
-                sock.disconnectFromServer()
-        print("[ℹ] Brightness & Color Controller is already running (existing tray icon focused).")
+        woke = _signal_existing_instance(
+            lock_path, ("Setup-Brightness", "brightness-controller", "brightness-control")
+        )
+        if woke:
+            print("[ℹ] Brightness & Color Controller is already running — raising existing window.")
+        else:
+            print("[ℹ] Brightness & Color Controller is already running.")
         sys.exit(0)
-
-    ipc_server = None
-    if QLocalServer is not None:
-        QLocalServer.removeServer(server_name)
-        ipc_server = QLocalServer(app)
-        if not ipc_server.listen(server_name):
-            ipc_server = None
 
     class BrightnessMainWindow(QMainWindow):
         """Main window hosting per-monitor sliders, presets, and system tray icon."""
@@ -943,7 +951,12 @@ def launch_gui() -> None:
                 self.tray_icon.setToolTip(f"Brightness: {b_pct}%\nClick to open • Scroll wheel to adjust")
 
         def show_and_raise(self) -> None:
-            """Restore window visibility and focus."""
+            """Restore window visibility (even if minimized or hidden in tray) and focus."""
+            if self.isMinimized():
+                self.showNormal()
+            self.setWindowState(
+                (self.windowState() & ~Qt.WindowState.WindowMinimized) | Qt.WindowState.WindowActive
+            )
             self.show()
             self.raise_()
             self.activateWindow()
@@ -973,32 +986,26 @@ def launch_gui() -> None:
     win = BrightnessMainWindow()
     win.show()
 
-    def _handle_ipc_connection() -> None:
-        if ipc_server is None:
-            return
-        while ipc_server.hasPendingConnections():
-            conn = ipc_server.nextPendingConnection()
-            if conn is None:
-                continue
-            conn.readyRead.connect(lambda c=conn: (c.readAll(), win.show_and_raise(), c.disconnectFromServer()))
-            conn.waitForReadyRead(200)
-            if conn.bytesAvailable() > 0:
-                conn.readAll()
-                win.show_and_raise()
-            conn.disconnectFromServer()
+    # Async-signal-safe SIGUSR1 handler + QTimer so duplicate launches always raise this window
+    show_flag = {"pending": False}
 
-    if ipc_server is not None:
-        ipc_server.newConnection.connect(_handle_ipc_connection)
+    def _on_sigusr1(_signum, _frame) -> None:
+        show_flag["pending"] = True
+
+    signal.signal(signal.SIGUSR1, _on_sigusr1)
+    ipc_timer = QtCore.QTimer(win)
+    ipc_timer.setInterval(150)
+
+    def _poll_show_flag() -> None:
+        if show_flag["pending"]:
+            show_flag["pending"] = False
+            win.show_and_raise()
+
+    ipc_timer.timeout.connect(_poll_show_flag)
+    ipc_timer.start()
 
     def _cleanup_single_instance() -> None:
-        if ipc_server is not None:
-            ipc_server.close()
-            try:
-                from PySide6.QtNetwork import QLocalServer as _LS
-
-                _LS.removeServer(server_name)
-            except Exception:
-                pass
+        ipc_timer.stop()
         if isinstance(lock_fd, int):
             try:
                 fcntl.flock(lock_fd, fcntl.LOCK_UN)
