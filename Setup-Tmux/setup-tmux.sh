@@ -164,13 +164,15 @@ do_uninstall() {
 }
 
 case "${1:-}" in
-    --install)   do_install ;;
-    --uninstall) do_uninstall ;;
-    --status)    do_status ;;
-    --help|-h)
-        echo "Usage: $0 [--install | --uninstall | --status | --help]"
+    --install|-i)   do_install ;;
+    --uninstall|-u) do_uninstall ;;
+    --status|-s)    do_status ;;
+    --help|-h|"")
+        echo "Usage: $0 [--install|-i | --uninstall|-u | --status|-s | --help|-h]"
         ;;
     *)
-        do_install
+        echo -e "${RED}Unknown option: $1${RESET}" >&2
+        echo "Usage: $0 [--install|-i | --uninstall|-u | --status|-s | --help|-h]" >&2
+        exit 1
         ;;
 esac

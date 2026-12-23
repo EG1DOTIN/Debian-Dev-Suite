@@ -434,7 +434,7 @@ install_all() {
 # -------------------------------------------------------------------------
 # Argument Parsing
 # -------------------------------------------------------------------------
-ACTION="install"
+ACTION=""
 NO_REBOOT=false
 
 while [ $# -gt 0 ]; do
@@ -476,5 +476,8 @@ case "$ACTION" in
         ;;
     uninstall)
         revert_configs
+        ;;
+    "")
+        show_help
         ;;
 esac

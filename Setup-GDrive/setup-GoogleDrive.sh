@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 
 ###############################################################################
 # Universal Google Drive Setup & Mount for Debian-based Linux Systems
@@ -17,7 +17,7 @@
 #   ./setup-GoogleDrive.sh --help        # Show help and usage instructions
 ###############################################################################
 
-set -u
+set -euo pipefail
 
 # Dynamic User & Target Home Lookup (Zero hardcoding, dual-root/user safe)
 TARGET_USER="${SUDO_USER:-}"
@@ -229,7 +229,7 @@ install_gdrive()
 
     # 5. Create 'mount-gdrive' Script in GoogleDrive-Bin
     cat > "$BIN_DIR/mount-gdrive" <<EOF
-#!/bin/sh
+#!/usr/bin/env bash
 
 # Google Drive Mount Script
 # Uses Rclone VFS caching for responsive and reliable access.
@@ -294,7 +294,7 @@ EOF
 
     # 6. Create 'unmount-gdrive' Script in GoogleDrive-Bin
     cat > "$BIN_DIR/unmount-gdrive" <<EOF
-#!/bin/sh
+#!/usr/bin/env bash
 
 # Google Drive Unmount Script
 
@@ -349,7 +349,7 @@ EOF
     # 7. Create Fast Direct Sync Scripts ('gdrive-push' and 'gdrive-pull')
     # These bypass FUSE completely, offering maximum multi-threaded upload/download speeds
     cat > "$BIN_DIR/gdrive-push" <<EOF
-#!/bin/sh
+#!/usr/bin/env bash
 # Fast Multi-Threaded Direct Upload to Google Drive (Zero FUSE lag)
 SOURCE="$MOUNT_DIR"
 REMOTE="$REMOTE_NAME"
@@ -378,7 +378,7 @@ fi
 EOF
 
     cat > "$BIN_DIR/gdrive-pull" <<EOF
-#!/bin/sh
+#!/usr/bin/env bash
 # Fast Multi-Threaded Direct Download from Google Drive (Zero FUSE lag)
 DEST="$MOUNT_DIR"
 REMOTE="$REMOTE_NAME"

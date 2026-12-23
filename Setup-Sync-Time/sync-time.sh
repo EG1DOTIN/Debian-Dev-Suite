@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 
 ###############################################################################
 # Universal Internet Time Synchronization for Debian-based Linux Systems
@@ -35,6 +35,8 @@
 # Default-Stop:      0 1 6
 # Short-Description: Synchronize system time over the Internet
 ### END INIT INFO
+
+set -euo pipefail
 
 PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin
 export PATH

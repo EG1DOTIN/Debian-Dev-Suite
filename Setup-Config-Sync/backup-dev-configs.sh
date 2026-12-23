@@ -182,14 +182,15 @@ do_backup() {
         echo -e "  ZIP file: ${BOLD}$zip_file${RESET}"
     fi
 
-    # Google Drive Sync (if mounted)
+    # Google Drive Sync (ONLY when actually mounted via FUSE)
     local gdrive_synced=false
-    if mountpoint -q "$TARGET_HOME/GoogleDrive" 2>/dev/null || [ -d "$TARGET_HOME/GoogleDrive" ]; then
+    if mountpoint -q "$TARGET_HOME/GoogleDrive" 2>/dev/null; then
         mkdir -p "$GDRIVE_DIR" 2>/dev/null || true
         chmod 700 "$GDRIVE_DIR" 2>/dev/null || true
         if cp "$tar_file" "$GDRIVE_DIR/" 2>/dev/null && cp "$latest_tar" "$GDRIVE_DIR/" 2>/dev/null; then
             if [ -f "$zip_file" ]; then cp "$zip_file" "$GDRIVE_DIR/" 2>/dev/null || true; fi
-            echo -e "${GREEN}✓ Synced to Google Drive: ${BOLD}$GDRIVE_DIR/dev-configs-latest.zip${RESET}"
+            if [ -f "$latest_zip" ]; then cp "$latest_zip" "$GDRIVE_DIR/" 2>/dev/null || true; fi
+            echo -e "${GREEN}✓ Synced to Google Drive: ${BOLD}$GDRIVE_DIR/dev-configs-latest.tar.gz${RESET}"
             gdrive_synced=true
         fi
     fi

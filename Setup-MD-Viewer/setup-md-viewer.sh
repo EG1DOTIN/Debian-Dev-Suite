@@ -1095,7 +1095,7 @@ uninstall_viewer() {
 ###############################################################################
 
 case "${1:-}" in
-    --install|-i|"")
+    --install|-i)
         install_viewer
         ;;
 
@@ -1107,7 +1107,7 @@ case "${1:-}" in
         show_status
         ;;
 
-    --help|-h)
+    --help|-h|"")
         show_help
         ;;
 

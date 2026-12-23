@@ -704,14 +704,17 @@ EOF
     ln -sf "$BIN_DIR/run-llama-server" "$USER_LOCAL_BIN/run-llama-server" 2>/dev/null || true
     print_success "Created: $BIN_DIR/run-llama-server (Web UI & REST API)"
 
-    # Suggest PATH addition in ~/.bashrc if not present
+    # Suggest PATH addition in ~/.bashrc if not present (with timestamped backup)
     if ! grep -q "$BIN_DIR" "$TARGET_HOME/.bashrc" 2>/dev/null; then
+        [ -f "$TARGET_HOME/.bashrc" ] && cp -p "$TARGET_HOME/.bashrc" "$TARGET_HOME/.bashrc.bak.$(date +%F_%H%M%S)"
         echo "export PATH=\"\$PATH:$BIN_DIR\"" >> "$TARGET_HOME/.bashrc"
         print_info "Added $BIN_DIR to ~/.bashrc for easy global command execution."
     fi
 
-    if [ "$EUID" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
-        chown -R "$TARGET_USER:$TARGET_USER" "$BIN_DIR" 2>/dev/null || true
+    if [ "$EUID" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
+        local target_group
+        target_group="$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")"
+        chown -R "$TARGET_USER:$target_group" "$BIN_DIR" "$LLAMA_DIR" "$MODELS_DIR" 2>/dev/null || true
     fi
 }
 
