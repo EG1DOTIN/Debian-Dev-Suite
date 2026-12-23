@@ -104,7 +104,7 @@ MODULES_CONFIG: List[Dict[str, Any]] = [
             {
                 "name": "eza",
                 "author": "eza-community",
-                "license": "MIT License",
+                "license": "EUPL-1.2",
                 "role": "Modern, maintained replacement for ls with colors and file icons",
                 "upstream_url": "https://github.com/eza-community/eza",
             },
@@ -347,7 +347,7 @@ MODULES_CONFIG: List[Dict[str, Any]] = [
             {
                 "name": "Forgejo",
                 "author": "Codeberg e.V. & Forgejo Contributors (Gitea fork)",
-                "license": "MIT License",
+                "license": "GPL-3.0-or-later",
                 "role": "Self-hosted, lightweight Git server with full web UI, issues, PRs, and wiki",
                 "upstream_url": "https://forgejo.org",
             },

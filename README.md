@@ -76,7 +76,7 @@ chmod +x doctor.sh
 - [Quick Start Command Reference](#quick-start-command-reference)
 - [Distribution Compatibility](#distribution-compatibility)
 - [Design Principles](#design-principles)
-- [Third-Party Components, Credits & Acknowledgments](#third-party-components-credits--acknowledgments)
+- [Third-Party Components, Credits & Acknowledgments](#third-party-components-credits--acknowledgments) ([`Third-Party.md`](Third-Party.md))
 - [License & Intellectual Property](#license--intellectual-property)
 
 ---
@@ -890,10 +890,10 @@ All third-party tools, compilers, runtimes, daemons, and fonts remain the intell
 ## License & Intellectual Property
 
 ### Suite Automation & Configurations
-All original shell scripts, installer orchestration, health checks (`doctor.sh`), diagnostic routines, configuration templates, and documentation authored in this repository are licensed under the **[MIT License](https://opensource.org/licenses/MIT)**.
+All original shell scripts, installer orchestration, health checks (`doctor.sh`), diagnostic routines, configuration templates, and documentation authored in this repository are licensed under the **[MIT License](LICENSE)** ([opensource.org/licenses/MIT](https://opensource.org/licenses/MIT)).
 
 ### Third-Party Component Licenses & Ownership
-All third-party tools, software packages, runtimes, libraries, fonts, and container images installed or configured by this suite remain the intellectual property and copyright of their respective authors and projects, distributed under their own respective open-source licenses (including MIT, Apache 2.0, GPL-2.0, GPL-3.0, LGPL-2.1, LGPL-3.0, EUPL-1.2, ISC, SSPL, and OFL-1.1).
+See **[`Third-Party.md`](Third-Party.md)** for the full inventory of upstream licenses, authors, official project URLs, and trademark acknowledgments. All third-party tools, software packages, runtimes, libraries, fonts, and container images installed or configured by this suite remain the intellectual property and copyright of their respective authors and projects, distributed under their own respective open-source licenses (including MIT, Apache 2.0, BSD-3-Clause, GPL-2.0, GPL-3.0, LGPL-2.1, LGPL-3.0, EUPL-1.2, ISC, SSPL, and OFL-1.1).
 
 **Debian Dev Suite claims no ownership or authorship over any third-party components.** Users are responsible for complying with each individual software component's license terms when utilizing them.
 
