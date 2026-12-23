@@ -44,6 +44,15 @@ class TestGUIManagerCore(unittest.TestCase):
         self.assertNotIn("<ok>", html_out)
         self.assertIn("color:", html_out)
 
+    def test_capture_default_mode_persists_and_clamps(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            prefs_path = Path(td) / "gui_manager.json"
+            self.assertEqual(load_gui_prefs(prefs_path)["capture_default_mode"], "screenshot")
+            self.assertTrue(save_gui_prefs({"capture_default_mode": "video"}, prefs_path))
+            self.assertEqual(load_gui_prefs(prefs_path)["capture_default_mode"], "video")
+            self.assertTrue(save_gui_prefs({"capture_default_mode": "invalid"}, prefs_path))
+            self.assertEqual(load_gui_prefs(prefs_path)["capture_default_mode"], "screenshot")
+
 
 if __name__ == "__main__":
     unittest.main()

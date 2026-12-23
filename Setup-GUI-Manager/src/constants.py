@@ -133,12 +133,17 @@ def _clamp_gui_prefs(raw: Dict[str, Any]) -> Dict[str, Any]:
         compact_h = 190
     compact_h = max(140, min(420, compact_h))
 
+    capture_mode = str(raw.get("capture_default_mode", "screenshot")).strip().lower()
+    if capture_mode not in ("screenshot", "video"):
+        capture_mode = "screenshot"
+
     return {
         "zoom_scale": zoom,
         "console_visible": bool(raw.get("console_visible", True)),
         "console_expanded": bool(raw.get("console_expanded", False)),
         "compact_console_size": compact_h,
         "is_maximized": bool(raw.get("is_maximized", False)),
+        "capture_default_mode": capture_mode,
     }
 
 

@@ -6,6 +6,7 @@ from typing import Any, Dict
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -51,6 +52,7 @@ class ModuleCardWidget(QFrame):
     """Card widget displaying status badge, description, path, and action controls for one module."""
 
     action_triggered = Signal(str, str)  # (module_id, action_type)
+    capture_mode_changed = Signal(str)  # ("screenshot" | "video") for Setup-Capture
 
     def __init__(self, module: Dict[str, Any], parent=None):
         super().__init__(parent)
@@ -117,6 +119,19 @@ class ModuleCardWidget(QFrame):
         self.status_detail_lbl = QLabel("• Status: Inspecting system...")
         self.status_detail_lbl.setWordWrap(True)
         self._main_layout.addWidget(self.status_detail_lbl)
+
+        self.capture_video_checkbox: QCheckBox | None = None
+        if self.module["id"] == "capture":
+            self.capture_video_checkbox = QCheckBox("Open Video Recorder (SSR) instead of Screenshot")
+            self.capture_video_checkbox.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            self.capture_video_checkbox.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.capture_video_checkbox.setToolTip(
+                "Unchecked: Open Screenshot (Flameshot)\nChecked: Open Video Recorder (SimpleScreenRecorder)"
+            )
+            self.capture_video_checkbox.toggled.connect(
+                lambda checked: self.capture_mode_changed.emit("video" if checked else "screenshot")
+            )
+            self._main_layout.addWidget(self.capture_video_checkbox)
 
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.HLine)
@@ -295,7 +310,27 @@ class ModuleCardWidget(QFrame):
         """)
         self._apply_install_button_style()
         self._apply_status_badge_style()
+        if self.capture_video_checkbox is not None:
+            self.capture_video_checkbox.setStyleSheet(
+                f"QCheckBox {{ color: {COLOR_TEXT}; font-size: {round(12 * s)}px; spacing: {round(6 * s)}px; background: transparent; }}"
+                f" QCheckBox::indicator {{ width: {round(14 * s)}px; height: {round(14 * s)}px; border-radius: 3px; border: 1px solid {COLOR_CYAN}; background: #0f172a; }}"
+                f" QCheckBox::indicator:checked {{ background: {COLOR_CYAN}; border-color: {COLOR_CYAN}; }}"
+            )
         self.updateGeometry()
+
+    def set_capture_mode(self, mode: str) -> None:
+        """Sync the Setup-Capture Video/Screenshot checkbox without emitting a change signal."""
+        if self.capture_video_checkbox is None:
+            return
+        self.capture_video_checkbox.blockSignals(True)
+        self.capture_video_checkbox.setChecked(mode == "video")
+        self.capture_video_checkbox.blockSignals(False)
+
+    def get_capture_mode(self) -> str:
+        """Return 'video' when SSR checkbox is checked, otherwise 'screenshot'."""
+        if self.capture_video_checkbox is not None and self.capture_video_checkbox.isChecked():
+            return "video"
+        return "screenshot"
 
     def _primary_btn_style(self) -> str:
         s = self._zoom_scale
