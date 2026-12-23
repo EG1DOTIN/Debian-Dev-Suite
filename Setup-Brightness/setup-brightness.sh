@@ -162,8 +162,12 @@ show_status() {
         print_fail "Python 3 Runtime        : Not found"
     fi
 
-    if python3 -c "import PySide6.QtWidgets" >/dev/null 2>&1; then
-        PYSIDE_VER=$(python3 -c "import PySide6; print(getattr(PySide6, '__version__', 'Qt6'))" 2>/dev/null || echo "Qt6")
+    local py_check="python3"
+    if ! python3 -c "import PySide6.QtWidgets" >/dev/null 2>&1 && [ -x "${SCRIPT_DIR}/../.venv/bin/python3" ]; then
+        py_check="${SCRIPT_DIR}/../.venv/bin/python3"
+    fi
+    if "$py_check" -c "import PySide6.QtWidgets" >/dev/null 2>&1; then
+        PYSIDE_VER=$("$py_check" -c "import PySide6; print(getattr(PySide6, '__version__', 'Qt6'))" 2>/dev/null || echo "Qt6")
         print_pass "PySide6 Engine (Qt6)    : Installed ($PYSIDE_VER - Official LGPLv3)"
     else
         print_warn "PySide6 Engine (Qt6)    : Not installed (Run ./setup-brightness.sh --install)"
@@ -199,7 +203,7 @@ show_status() {
         fi
     done
     if [ "$HW_WRITABLE" = true ]; then
-        print_pass "Hardware Backlight Access: Rootless Write Enabled (0666 / video group)"
+        print_pass "Hardware Backlight Access: Rootless Write Enabled (0664 / video group)"
     elif [ -x "/usr/bin/brightnessctl" ] && [ -u "/usr/bin/brightnessctl" ]; then
         print_pass "Hardware Backlight Access: SUID Root Enabled (/usr/bin/brightnessctl)"
     else
@@ -253,7 +257,7 @@ show_status() {
         print_info "Saved Configuration     : Using defaults (No custom profile saved yet)"
     fi
 
-    echo -e "\n${BOLD}4. Privacy & Telemetry Audit:${RESET}"
+    echo -e "\n${BOLD}5. Privacy & Telemetry Audit:${RESET}"
     print_pass "Telemetry Level         : 0 (Strict 100% offline localhost execution)"
     print_pass "Network Sockets         : None (Zero ports opened or queried)"
     print_pass "Input Validation        : Hardened regex sanitization & safe clamping"

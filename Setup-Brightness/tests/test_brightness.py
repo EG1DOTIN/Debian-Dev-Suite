@@ -89,6 +89,12 @@ class TestBrightnessController(unittest.TestCase):
         finally:
             bcfg.CONFIG_DIR, bcfg.CONFIG_FILE = orig_dir, orig_file
 
+    def test_gui_module_imports_gamma_bounds(self) -> None:
+        import src.gui as gui_mod
+
+        self.assertEqual(gui_mod.MIN_GAMMA, 0.10)
+        self.assertEqual(gui_mod.MAX_GAMMA, 2.00)
+
 
 if __name__ == "__main__":
     unittest.main()

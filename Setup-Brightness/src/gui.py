@@ -11,8 +11,10 @@ from typing import Dict
 
 from .config import (
     CONFIG_FILE,
+    MAX_GAMMA,
     MAX_HW_BACKLIGHT,
     MAX_SOFTWARE_BRIGHTNESS,
+    MIN_GAMMA,
     MIN_HW_BACKLIGHT,
     MIN_SOFTWARE_BRIGHTNESS,
     PRESETS,
