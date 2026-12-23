@@ -103,32 +103,33 @@ enable_meilisearch() {
     fi
     cp -p "$COMPOSE_FILE" "${COMPOSE_FILE}.bak.$(date +%F_%H%M%S)"
 
-    # 1. Update .env with MEILI_MASTER_KEY if not already present
+    # 1. Update .env with MEILI_MASTER_KEY if missing or empty
     if [ -f "$ENV_FILE" ]; then
-        if ! grep -q "^MEILI_MASTER_KEY=" "$ENV_FILE" 2>/dev/null; then
+        if ! grep -q "^MEILI_MASTER_KEY=." "$ENV_FILE" 2>/dev/null; then
             print_info "Generating 256-bit MeiliSearch master encryption key..."
             local key
             key=$(openssl rand -hex 32 2>/dev/null || python3 -c "import secrets; print(secrets.token_hex(32))")
-            echo "" >> "$ENV_FILE"
-            echo "# MeiliSearch In-App Search Integration (Strict Localhost, Zero Telemetry)" >> "$ENV_FILE"
-            echo "SEARCH=true" >> "$ENV_FILE"
-            echo "MEILI_HOST=http://127.0.0.1:7700" >> "$ENV_FILE"
-            echo "MEILI_HTTP_ADDR=127.0.0.1:7700" >> "$ENV_FILE"
-            echo "MEILI_MASTER_KEY=${key}" >> "$ENV_FILE"
-            echo "MEILI_NO_ANALYTICS=true" >> "$ENV_FILE"
-            echo "MEILI_SYNC_THRESHOLD=0" >> "$ENV_FILE"
+            if grep -q "^MEILI_MASTER_KEY=" "$ENV_FILE" 2>/dev/null; then
+                sed -i "s|^MEILI_MASTER_KEY=.*|MEILI_MASTER_KEY=${key}|g" "$ENV_FILE"
+            else
+                echo "" >> "$ENV_FILE"
+                echo "# MeiliSearch In-App Search Integration (Strict Localhost, Zero Telemetry)" >> "$ENV_FILE"
+                echo "MEILI_MASTER_KEY=${key}" >> "$ENV_FILE"
+            fi
+            grep -q "^SEARCH=" "$ENV_FILE" && sed -i 's|^SEARCH=.*|SEARCH=true|g' "$ENV_FILE" || echo "SEARCH=true" >> "$ENV_FILE"
+            grep -q "^MEILI_HOST=" "$ENV_FILE" && sed -i 's|^MEILI_HOST=.*|MEILI_HOST=http://127.0.0.1:7700|g' "$ENV_FILE" || echo "MEILI_HOST=http://127.0.0.1:7700" >> "$ENV_FILE"
+            grep -q "^MEILI_HTTP_ADDR=" "$ENV_FILE" && sed -i 's|^MEILI_HTTP_ADDR=.*|MEILI_HTTP_ADDR=127.0.0.1:7700|g' "$ENV_FILE" || echo "MEILI_HTTP_ADDR=127.0.0.1:7700" >> "$ENV_FILE"
+            grep -q "^MEILI_NO_ANALYTICS=" "$ENV_FILE" && sed -i 's|^MEILI_NO_ANALYTICS=.*|MEILI_NO_ANALYTICS=true|g' "$ENV_FILE" || echo "MEILI_NO_ANALYTICS=true" >> "$ENV_FILE"
+            grep -q "^MEILI_SYNC_THRESHOLD=" "$ENV_FILE" && sed -i 's|^MEILI_SYNC_THRESHOLD=.*|MEILI_SYNC_THRESHOLD=0|g' "$ENV_FILE" || echo "MEILI_SYNC_THRESHOLD=0" >> "$ENV_FILE"
             chmod 600 "$ENV_FILE"
             print_pass "Added secure MeiliSearch configuration to .env"
         else
-            sed -i 's|^SEARCH=.*|SEARCH=true|g' "$ENV_FILE"
-            sed -i 's|^MEILI_HOST=.*|MEILI_HOST=http://127.0.0.1:7700|g' "$ENV_FILE"
-            sed -i 's|^MEILI_HTTP_ADDR=.*|MEILI_HTTP_ADDR=127.0.0.1:7700|g' "$ENV_FILE"
-            sed -i 's|^MEILI_NO_ANALYTICS=.*|MEILI_NO_ANALYTICS=true|g' "$ENV_FILE"
-            if grep -q "^MEILI_SYNC_THRESHOLD=" "$ENV_FILE" 2>/dev/null; then
-                sed -i 's|^MEILI_SYNC_THRESHOLD=.*|MEILI_SYNC_THRESHOLD=0|g' "$ENV_FILE"
-            else
-                echo "MEILI_SYNC_THRESHOLD=0" >> "$ENV_FILE"
-            fi
+            grep -q "^SEARCH=" "$ENV_FILE" && sed -i 's|^SEARCH=.*|SEARCH=true|g' "$ENV_FILE" || echo "SEARCH=true" >> "$ENV_FILE"
+            grep -q "^MEILI_HOST=" "$ENV_FILE" && sed -i 's|^MEILI_HOST=.*|MEILI_HOST=http://127.0.0.1:7700|g' "$ENV_FILE" || echo "MEILI_HOST=http://127.0.0.1:7700" >> "$ENV_FILE"
+            grep -q "^MEILI_HTTP_ADDR=" "$ENV_FILE" && sed -i 's|^MEILI_HTTP_ADDR=.*|MEILI_HTTP_ADDR=127.0.0.1:7700|g' "$ENV_FILE" || echo "MEILI_HTTP_ADDR=127.0.0.1:7700" >> "$ENV_FILE"
+            grep -q "^MEILI_NO_ANALYTICS=" "$ENV_FILE" && sed -i 's|^MEILI_NO_ANALYTICS=.*|MEILI_NO_ANALYTICS=true|g' "$ENV_FILE" || echo "MEILI_NO_ANALYTICS=true" >> "$ENV_FILE"
+            grep -q "^MEILI_SYNC_THRESHOLD=" "$ENV_FILE" && sed -i 's|^MEILI_SYNC_THRESHOLD=.*|MEILI_SYNC_THRESHOLD=0|g' "$ENV_FILE" || echo "MEILI_SYNC_THRESHOLD=0" >> "$ENV_FILE"
+            chmod 600 "$ENV_FILE"
             print_pass "Enabled SEARCH=true in existing .env"
         fi
     fi
@@ -163,16 +164,15 @@ services:
     environment:
       - HOST=127.0.0.1
       - PORT=3080
-      - MONGO_URI=mongodb://127.0.0.1:27017/LibreChat
       - CONFIG_PATH=/app/librechat.yaml
       - TELEMETRY=false
       - DISABLE_TELEMETRY=true
       - CHECK_BALANCE=false
-      - ALLOW_REGISTRATION=true
+      - ALLOW_REGISTRATION=\${ALLOW_REGISTRATION:-true}
       - ALLOW_SOCIAL_LOGIN=false
       - SEARCH=true
       - MEILI_HOST=http://127.0.0.1:7700
-      - MEILI_MASTER_KEY=\${MEILI_MASTER_KEY}
+      - MEILI_MASTER_KEY=\${MEILI_MASTER_KEY:-}
     env_file:
       - .env
     volumes:
@@ -197,19 +197,26 @@ services:
     container_name: librechat_mongodb
     restart: ${current_restart}
     network_mode: "host"
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - .env
     volumes:
       - ./mongo_data:/data/db
-    command: mongod --noauth --bind_ip 127.0.0.1
+    command: mongod --auth --bind_ip 127.0.0.1
 
   meilisearch:
     image: getmeili/meilisearch:v1.12.0
     container_name: librechat_meilisearch
+    profiles: ["search"]
     restart: ${current_restart}
     network_mode: "host"
+    security_opt:
+      - no-new-privileges:true
     environment:
       - MEILI_HOST=http://127.0.0.1:7700
       - MEILI_HTTP_ADDR=127.0.0.1:7700
-      - MEILI_MASTER_KEY=\${MEILI_MASTER_KEY}
+      - MEILI_MASTER_KEY=\${MEILI_MASTER_KEY:-}
       - MEILI_NO_ANALYTICS=true
     volumes:
       - ./meili_data:/meili_data
@@ -217,12 +224,12 @@ EOF
         print_pass "Configured MeiliSearch service in docker-compose.yml"
     fi
 
-    # 3. Start containers (support both Docker Compose v2 and v1)
+    # 3. Start containers (support both Docker Compose v2 and v1, activate 'search' profile)
     print_info "Restarting Docker Compose stack with MeiliSearch enabled..."
     if docker compose version >/dev/null 2>&1; then
-        (cd "$DATA_DIR" && docker compose up -d)
+        (cd "$DATA_DIR" && docker compose --profile search up -d)
     else
-        (cd "$DATA_DIR" && docker-compose up -d)
+        (cd "$DATA_DIR" && COMPOSE_PROFILES=search docker-compose up -d)
     fi
 
     echo
@@ -243,6 +250,7 @@ disable_meilisearch() {
     if [ -f "$ENV_FILE" ]; then
         cp -p "$ENV_FILE" "${ENV_FILE}.bak.$(date +%F_%H%M%S)"
         sed -i 's|^SEARCH=.*|SEARCH=false|g' "$ENV_FILE"
+        chmod 600 "$ENV_FILE"
         print_pass "Set SEARCH=false in .env"
     fi
 
@@ -279,12 +287,11 @@ services:
     environment:
       - HOST=127.0.0.1
       - PORT=3080
-      - MONGO_URI=mongodb://127.0.0.1:27017/LibreChat
       - CONFIG_PATH=/app/librechat.yaml
       - TELEMETRY=false
       - DISABLE_TELEMETRY=true
       - CHECK_BALANCE=false
-      - ALLOW_REGISTRATION=true
+      - ALLOW_REGISTRATION=\${ALLOW_REGISTRATION:-true}
       - ALLOW_SOCIAL_LOGIN=false
     env_file:
       - .env
@@ -309,9 +316,13 @@ services:
     container_name: librechat_mongodb
     restart: ${current_restart}
     network_mode: "host"
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - .env
     volumes:
       - ./mongo_data:/data/db
-    command: mongod --noauth --bind_ip 127.0.0.1
+    command: mongod --auth --bind_ip 127.0.0.1
 EOF
         print_pass "Reverted docker-compose.yml to standard lightweight configuration."
     fi
@@ -375,13 +386,13 @@ show_status() {
             print_warn "HTTP Health Check: Port 7700 is not responding yet (initializing...)"
         fi
 
-        # Query document counts from MeiliSearch
+        # Query document counts from MeiliSearch without exposing master key on CLI /proc/cmdline
         local meili_key
-        meili_key=$(grep "^MEILI_MASTER_KEY=" "$ENV_FILE" 2>/dev/null | cut -d= -f2 || echo "")
+        meili_key=$(grep "^MEILI_MASTER_KEY=" "$ENV_FILE" 2>/dev/null | cut -d= -f2- || echo "")
         if [ -n "$meili_key" ]; then
             local conv_count msg_count
-            conv_count=$(curl -s -m 2 -H "Authorization: Bearer $meili_key" http://127.0.0.1:7700/indexes/convos/stats 2>/dev/null | grep -o '"numberOfDocuments":[0-9]*' | cut -d: -f2 || echo "N/A")
-            msg_count=$(curl -s -m 2 -H "Authorization: Bearer $meili_key" http://127.0.0.1:7700/indexes/messages/stats 2>/dev/null | grep -o '"numberOfDocuments":[0-9]*' | cut -d: -f2 || echo "N/A")
+            conv_count=$(printf 'Authorization: Bearer %s\n' "$meili_key" | curl -s -m 2 -H @- http://127.0.0.1:7700/indexes/convos/stats 2>/dev/null | grep -o '"numberOfDocuments":[0-9]*' | cut -d: -f2 || echo "N/A")
+            msg_count=$(printf 'Authorization: Bearer %s\n' "$meili_key" | curl -s -m 2 -H @- http://127.0.0.1:7700/indexes/messages/stats 2>/dev/null | grep -o '"numberOfDocuments":[0-9]*' | cut -d: -f2 || echo "N/A")
             print_pass "Indexed in MeiliSearch: ${conv_count} conversations, ${msg_count} messages"
         fi
 

@@ -679,10 +679,14 @@ EOF
         for bin in "${suid_binaries[@]}"; do
             local bin_path="${vbox_lib_dir}/${bin}"
             if [[ -f "${bin_path}" ]]; then
-                chown root:vboxusers "${bin_path}"
-                # If binary had SUID bit, restrict permissions to root and vboxusers group only
-                chmod 4750 "${bin_path}"
-                log_info "  Harded SUID binary: ${bin} (mode 4750, root:vboxusers)"
+                if [[ -u "${bin_path}" ]]; then
+                    chown root:vboxusers "${bin_path}"
+                    # Restrict already-SUID binaries strictly to root and vboxusers group (never add SUID where absent)
+                    chmod 4750 "${bin_path}"
+                    log_info "  Hardened SUID binary: ${bin} (mode 4750, root:vboxusers)"
+                else
+                    log_info "  Skipped non-SUID binary: ${bin} (leaving permissions untouched)"
+                fi
             fi
         done
     fi
@@ -992,13 +996,25 @@ uninstall_all_components() {
         if [[ "${DRY_RUN}" = true ]]; then
             log_warn "[DRY-RUN] PURGE: Would permanently delete user VM directories and configuration (~/.config/VirtualBox, ~/VirtualBox VMs)."
         else
-            log_warn "PURGE option active: Deleting user VirtualBox configuration and VM directories..."
-            if [[ -n "${user_home}" && -d "${user_home}" ]]; then
-                rm -rf "${user_home}/.config/VirtualBox"
-                rm -rf "${user_home}/VirtualBox VMs"
-                log_success "Removed ${user_home}/.config/VirtualBox and ${user_home}/VirtualBox VMs."
+            local do_purge=false
+            if [[ -t 0 ]]; then
+                local purge_reply=""
+                read -r -p "Permanently DELETE all VMs in ~/VirtualBox VMs and ~/.config/VirtualBox? [y/N]: " purge_reply || purge_reply="n"
+                [[ "${purge_reply}" =~ ^[Yy]$ ]] && do_purge=true
+            else
+                log_warn "Non-interactive session detected: skipping destructive VM purge (run interactively to confirm deletion)."
             fi
-            rm -rf /tmp/.vbox-*-ipc
+            if [[ "${do_purge}" = true ]]; then
+                log_warn "PURGE option active: Deleting user VirtualBox configuration and VM directories..."
+                if [[ -n "${user_home}" && -d "${user_home}" ]]; then
+                    rm -rf "${user_home}/.config/VirtualBox"
+                    rm -rf "${user_home}/VirtualBox VMs"
+                    log_success "Removed ${user_home}/.config/VirtualBox and ${user_home}/VirtualBox VMs."
+                fi
+                rm -rf "/tmp/.vbox-${TARGET_USER}-ipc"
+            else
+                log_info "Preserved ~/VirtualBox VMs and ~/.config/VirtualBox."
+            fi
         fi
     else
         log_info "User VM disks and configurations were preserved in ~/VirtualBox VMs and ~/.config/VirtualBox."

@@ -22,22 +22,30 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _format_url_host(host: str) -> str:
+    """Bracket IPv6 literals when formatting HTTP URLs."""
+    return f"[{host}]" if ":" in host and not host.startswith("[") else host
+
+
 def serve_app(args: argparse.Namespace) -> None:
     """Start the hardened loopback HTTP server and block until Ctrl+C."""
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         print(
-            f"[EasyHindiTyping] WARNING: Binding to non-loopback host '{args.host}' exposes the app on the network.",
+            f"[EasyHindiTyping] ERROR: Refusing to bind to non-loopback host '{args.host}'. "
+            "Debian Dev Suite requires strict loopback binding (127.0.0.1, localhost, or ::1).",
             file=sys.stderr,
         )
+        sys.exit(1)
 
     web_dir = resolve_web_directory(args.web_dir)
     handler_cls = create_handler_class(web_dir)
+    url_host = _format_url_host(args.host)
 
     port = args.port
     if is_port_in_use(port, args.host):
         if is_easy_hindi_instance(port, args.host):
             print(f"[EasyHindiTyping] Easy Hindi Typing is already active on {args.host}:{port}.")
-            url = f"http://{args.host}:{port}"
+            url = f"http://{url_host}:{port}"
             if not args.no_browser:
                 print(f"[EasyHindiTyping] Opening browser to existing instance: {url}")
                 webbrowser.open(url)
@@ -60,12 +68,12 @@ def serve_app(args: argparse.Namespace) -> None:
         port = alt_port
         server = ThreadingHTTPServer((args.host, port), handler_cls)
 
-    url = f"http://{args.host}:{port}"
+    url = f"http://{url_host}:{port}"
     print("=" * 60)
     print("  EASY HINDI TYPING — LOCALHOST APP")
     print(f"  URL: {url}")
     print(f"  Serving Directory: {web_dir}")
-    print("  Security: Bound strictly to 127.0.0.1 (Localhost Only)")
+    print(f"  Security: Bound strictly to {args.host} (Localhost Only)")
     print("  Privacy: 100% Offline • Zero Telemetry")
     print("=" * 60)
     print("Press Ctrl+C to stop the server.\n")

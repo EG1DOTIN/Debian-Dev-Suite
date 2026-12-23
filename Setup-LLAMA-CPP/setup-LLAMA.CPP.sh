@@ -132,7 +132,8 @@ confirm_prompt() {
     local reply
 
     if [ "$AUTO_YES" -eq 1 ]; then
-        return 0
+        # Never let --yes silently override destructive default-"n" prompts (e.g. deleting user models)
+        [ "$default" = "y" ] && return 0 || return 1
     fi
     if [ ! -t 0 ]; then
         [ "$default" = "y" ] && return 0 || return 1

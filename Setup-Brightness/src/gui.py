@@ -450,12 +450,14 @@ def launch_gui() -> None:
                 QMessageBox.warning(self, "Error", "Invalid current username detected.")
                 return
             priv_script = (
-                'chmod 0666 /sys/class/backlight/*/brightness 2>/dev/null || true; '
-                'chmod 0666 /sys/class/leds/*kbd_backlight*/brightness 2>/dev/null || true; '
-                'BCTL=$(command -v brightnessctl || true); [ -n "$BCTL" ] && chmod u+s "$BCTL" 2>/dev/null || true; '
+                'chgrp video /sys/class/backlight/*/brightness 2>/dev/null || true; '
+                'chmod 0664 /sys/class/backlight/*/brightness 2>/dev/null || true; '
+                'chgrp video /sys/class/leds/*kbd_backlight*/brightness 2>/dev/null || true; '
+                'chmod 0664 /sys/class/leds/*kbd_backlight*/brightness 2>/dev/null || true; '
+                'BCTL=$(command -v brightnessctl || true); [ -n "$BCTL" ] && [ -u "$BCTL" ] && chmod u-s "$BCTL" 2>/dev/null || true; '
                 'mkdir -p /etc/udev/rules.d; '
-                'printf \'ACTION=="add|change", SUBSYSTEM=="backlight", RUN+="/bin/chmod 0666 /sys/class/backlight/%k/brightness"\\n\' > /etc/udev/rules.d/90-backlight.rules; '
-                'printf \'ACTION=="add|change", SUBSYSTEM=="leds", KERNEL=="*kbd_backlight*", RUN+="/bin/chmod 0666 /sys/class/leds/%k/brightness"\\n\' >> /etc/udev/rules.d/90-backlight.rules; '
+                'printf \'ACTION=="add|change", SUBSYSTEM=="backlight", RUN+="/bin/chgrp video /sys/class/backlight/%%k/brightness", RUN+="/bin/chmod 0664 /sys/class/backlight/%%k/brightness"\\n\' > /etc/udev/rules.d/90-backlight.rules; '
+                'printf \'ACTION=="add|change", SUBSYSTEM=="leds", KERNEL=="*kbd_backlight*", RUN+="/bin/chgrp video /sys/class/leds/%%k/brightness", RUN+="/bin/chmod 0664 /sys/class/leds/%%k/brightness"\\n\' >> /etc/udev/rules.d/90-backlight.rules; '
                 'udevadm control --reload-rules 2>/dev/null || true; '
                 'udevadm trigger --subsystem-match=backlight 2>/dev/null || true; '
                 'usermod -a -G video "$1" 2>/dev/null || true'

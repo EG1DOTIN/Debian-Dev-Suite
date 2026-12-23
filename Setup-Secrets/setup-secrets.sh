@@ -94,7 +94,11 @@ do_install() {
         if [[ "$gen_key" =~ ^[Yy]$ ]]; then
             local key_cmd=(ssh-keygen -t ed25519 -C "${TARGET_USER}@localhost" -f "$SSH_DIR/id_ed25519")
             if [ "${EUID:-$(id -u)}" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
-                su - "$TARGET_USER" -s /bin/bash -c "ssh-keygen -t ed25519 -C '${TARGET_USER}@localhost' -f '$SSH_DIR/id_ed25519'"
+                if command -v runuser >/dev/null 2>&1; then
+                    runuser -u "$TARGET_USER" -- "${key_cmd[@]}"
+                else
+                    sudo -u "$TARGET_USER" -- "${key_cmd[@]}"
+                fi
             else
                 "${key_cmd[@]}"
             fi

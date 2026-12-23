@@ -312,7 +312,7 @@ fix_hardware_permissions() {
         echo -e "${YELLOW}Root privileges required to configure udev rules and device permissions.${RESET}"
         if command -v pkexec >/dev/null 2>&1; then
             echo "Requesting administrative authorization via pkexec..."
-            pkexec bash "$0" --fix-permissions
+            pkexec bash "${SCRIPT_DIR}/$(basename "${BASH_SOURCE[0]}")" --fix-permissions
             return $?
         else
             echo -e "${RED}Error: Please run with sudo: sudo ./setup-brightness.sh --fix-permissions${RESET}"
@@ -320,38 +320,45 @@ fix_hardware_permissions() {
         fi
     fi
 
-    # 1. Install udev rule granting 0666 read-write access to backlight and keyboard LEDs
+    # 1. Install udev rule granting video-group 0664 read-write access (no world-writable 0666)
     local UDEV_RULE_FILE="/etc/udev/rules.d/90-backlight.rules"
-    echo "Deploying rootless udev rule in $UDEV_RULE_FILE..."
+    echo "Deploying video-group udev rule in $UDEV_RULE_FILE..."
     cat << 'EOF' | $SUDO tee "$UDEV_RULE_FILE" >/dev/null
-# antiX & MX Linux / SysVinit / OpenRC: Rootless access for backlight and keyboard illumination
-ACTION=="add|change", SUBSYSTEM=="backlight", RUN+="/bin/chmod 0666 /sys/class/backlight/%k/brightness"
-ACTION=="add|change", SUBSYSTEM=="leds", KERNEL=="*kbd_backlight*", RUN+="/bin/chmod 0666 /sys/class/leds/%k/brightness"
+# antiX & MX Linux / SysVinit / OpenRC: video-group access for backlight and keyboard illumination
+ACTION=="add|change", SUBSYSTEM=="backlight", RUN+="/bin/chgrp video /sys/class/backlight/%k/brightness", RUN+="/bin/chmod 0664 /sys/class/backlight/%k/brightness"
+ACTION=="add|change", SUBSYSTEM=="leds", KERNEL=="*kbd_backlight*", RUN+="/bin/chgrp video /sys/class/leds/%k/brightness", RUN+="/bin/chmod 0664 /sys/class/leds/%k/brightness"
 EOF
     $SUDO udevadm control --reload-rules 2>/dev/null || true
     $SUDO udevadm trigger --subsystem-match=backlight 2>/dev/null || true
     print_pass "Installed $UDEV_RULE_FILE and reloaded udev rules"
 
-    # 2. Instantly grant 0666 to currently connected sysfs backlight nodes
-    echo "Applying immediate write permissions to active sysfs devices..."
-    $SUDO chmod 0666 /sys/class/backlight/*/brightness 2>/dev/null || true
-    $SUDO chmod 0666 /sys/class/leds/*kbd_backlight*/brightness 2>/dev/null || true
-    print_pass "Granted 0666 permissions to /sys/class/backlight/*/brightness"
+    # 2. Instantly grant video-group 0664 to currently connected sysfs backlight nodes
+    echo "Applying immediate video-group write permissions to active sysfs devices..."
+    $SUDO chgrp video /sys/class/backlight/*/brightness 2>/dev/null || true
+    $SUDO chmod 0664 /sys/class/backlight/*/brightness 2>/dev/null || true
+    $SUDO chgrp video /sys/class/leds/*kbd_backlight*/brightness 2>/dev/null || true
+    $SUDO chmod 0664 /sys/class/leds/*kbd_backlight*/brightness 2>/dev/null || true
+    print_pass "Granted video-group 0664 permissions to /sys/class/backlight/*/brightness"
 
-    # 3. Configure SUID bit on brightnessctl if installed (zero-prompt execution anywhere)
+    # 3. Avoid SUID root on brightnessctl — video group membership grants safe rootless control
     if command -v brightnessctl >/dev/null 2>&1; then
         local BCTL_BIN
         BCTL_BIN="$(command -v brightnessctl)"
-        $SUDO chmod u+s "$BCTL_BIN" 2>/dev/null || true
-        print_pass "Configured SUID root on $BCTL_BIN (zero-prompt execution)"
+        if [ -u "$BCTL_BIN" ]; then
+            $SUDO chmod u-s "$BCTL_BIN" 2>/dev/null || true
+            print_pass "Removed SUID bit from $BCTL_BIN (using video group access instead)"
+        else
+            print_pass "Verified $BCTL_BIN is non-SUID (uses video group permissions)"
+        fi
     fi
 
-    # 4. antiX / MX Linux SysVinit Persistence: Ensure /etc/init.d/brightness or /etc/rc.local grants permissions on boot
+    # 4. antiX / MX Linux SysVinit Persistence: Ensure /etc/init.d/brightness restores video-group permissions on boot
     if [ -f "/etc/init.d/brightness" ]; then
-        if ! grep -q "chmod 0666 /sys/class/backlight" "/etc/init.d/brightness"; then
+        if ! grep -q "chmod 0664 /sys/class/backlight" "/etc/init.d/brightness"; then
             echo "Adding permission restore hook to /etc/init.d/brightness..."
             $SUDO cp -p "/etc/init.d/brightness" "/etc/init.d/brightness.bak.$(date +%F_%H%M%S)"
-            $SUDO sed -i '/restore_brightness/a \    chmod 0666 /sys/class/backlight/*/brightness 2>/dev/null || true' "/etc/init.d/brightness" 2>/dev/null || true
+            $SUDO sed -i '/chmod 0666 \/sys\/class\/backlight/d' "/etc/init.d/brightness" 2>/dev/null || true
+            $SUDO sed -i '/restore_brightness/a \    chgrp video /sys/class/backlight/*/brightness 2>/dev/null || true; chmod 0664 /sys/class/backlight/*/brightness 2>/dev/null || true' "/etc/init.d/brightness" 2>/dev/null || true
             print_pass "Configured boot persistence in /etc/init.d/brightness"
         else
             print_pass "Boot persistence already active in /etc/init.d/brightness"
@@ -361,7 +368,7 @@ EOF
     # 5. Add user to video group
     if id "$TARGET_USER" >/dev/null 2>&1; then
         $SUDO usermod -a -G video "$TARGET_USER" 2>/dev/null || true
-        print_pass "Added user '$TARGET_USER' to video group"
+        print_pass "Added user '$TARGET_USER' to video group (re-login required if newly added)"
     fi
 
     # 6. MX Linux MX-Tweak directory integration

@@ -240,7 +240,7 @@ echo "Mounting Google Drive (\$REMOTE:) to \$MOUNT..."
 # --vfs-cache-max-age 24h     : retains active files in cache for 24 hours
 # --vfs-cache-max-size 10G    : limits local cache size so disk does not fill up
 # --drive-chunk-size 64M      : increases upload chunk from default 8M to 64M (3-5x faster uploads)
-# --drive-use-trash=false     : deletes files directly on remote without slow trash metadata updates
+# --drive-use-trash=true      : moves deleted files to Google Drive Trash (safe recovery)
 # --dir-cache-time 1000h      : caches folder tree for instant folder navigation
 # --poll-interval 1m          : polls Google Drive API for remote changes every minute
 # --buffer-size 16M           : low memory footprint for read streaming
@@ -250,7 +250,7 @@ rclone mount "\$REMOTE:" "\$MOUNT" \\
     --vfs-cache-max-age 24h \\
     --vfs-cache-max-size 10G \\
     --drive-chunk-size 64M \\
-    --drive-use-trash=false \\
+    --drive-use-trash=true \\
     --dir-cache-time 1000h \\
     --poll-interval 1m \\
     --buffer-size 16M \\

@@ -14,6 +14,29 @@ from .syntax_highlighter import detect_code_language, normalize_markdown_code_bl
 from .diagram_detector import format_mermaid_block, svg_to_data_uri
 
 
+def _sanitize_svg(svg_markup: str) -> str:
+    """Strip active script/foreignObject elements, event handlers, and javascript: URIs from SVG."""
+    cleaned = re.sub(r"<script\b[^>]*>[\s\S]*?</script>", "", svg_markup, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<foreignObject\b[^>]*>[\s\S]*?</foreignObject>", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s+on[a-z]+\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s>]+)", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"(?:href|xlink:href)\s*=\s*(['\"])\s*javascript:[^'\"]*\1", 'href="#"', cleaned, flags=re.IGNORECASE)
+    return cleaned
+
+
+def _resolve_safe_local_path(base_dir: Path, raw_src: str) -> Optional[Path]:
+    """Resolve raw_src strictly inside base_dir to prevent path traversal / LFI."""
+    if not raw_src or "\x00" in raw_src or os.path.isabs(raw_src):
+        return None
+    try:
+        root = Path(base_dir).resolve()
+        candidate = (root / raw_src).resolve()
+        if candidate.is_relative_to(root) and candidate.is_file():
+            return candidate
+    except (OSError, ValueError):
+        return None
+    return None
+
+
 def html_to_markdown(
     html_text: str,
     base_dir: Optional[str] = None,
@@ -97,12 +120,13 @@ def html_to_markdown(
 
     s = re.sub(r"<pre[^>]*>.*?</pre>", save_pre, s, flags=re.DOTALL | re.IGNORECASE)
 
-    # 3. SVG vector graphics (<svg>)
+    # 3. SVG vector graphics (<svg>) — sanitize active scripts/handlers before saving
     def save_svg(m):
-        alt, data_uri = svg_to_data_uri(m.group(0))
+        safe_svg = _sanitize_svg(m.group(0))
+        alt, data_uri = svg_to_data_uri(safe_svg)
         idx = len(svg_blocks)
         if images_dest_dir:
-            svg_hash = __import__("hashlib").sha256(m.group(0).encode("utf-8", errors="replace")).hexdigest()[:12]
+            svg_hash = __import__("hashlib").sha256(safe_svg.encode("utf-8", errors="replace")).hexdigest()[:12]
             dest_file = save_base64_data_to_file(data_uri, images_dest_dir, preferred_filename=f"diagram_{svg_hash}.svg")
             if dest_file:
                 svg_blocks.append(f"\n\n[![{alt}](/images/{dest_file})](/images/{dest_file})\n\n")
@@ -239,15 +263,16 @@ def html_to_markdown(
         alt = m.group(2).strip() if len(m.groups()) > 1 and m.group(2) else "Attached Image"
         dest_file = None
         if base_dir and not src.startswith(("http://", "https://", "data:")):
-            local_path = Path(base_dir) / src
-            if local_path.is_file() and images_dest_dir:
+            local_path = _resolve_safe_local_path(Path(base_dir), src)
+            if local_path is not None and images_dest_dir:
                 dest_file = copy_takeout_image(local_path, images_dest_dir)
-            elif local_path.is_file() and not images_dest_dir:
+            elif local_path is not None and not images_dest_dir:
                 data_uri = file_to_data_uri(str(local_path))
                 if data_uri:
                     return f"\n\n[![{alt}]({data_uri})]({data_uri})\n\n"
         elif src.startswith("data:image/") and images_dest_dir:
-            dest_file = save_base64_data_to_file(src, images_dest_dir, preferred_filename=alt)
+            safe_pref = None if alt.startswith("data:") else alt[:80]
+            dest_file = save_base64_data_to_file(src, images_dest_dir, preferred_filename=safe_pref)
 
         if dest_file:
             img_url = f"/images/{dest_file}"

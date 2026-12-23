@@ -81,6 +81,21 @@ do_install() {
     ufw default deny incoming
     ufw default allow outgoing
     ufw allow in on lo >/dev/null 2>&1 || true
+
+    # Guard against locking out active SSH sessions on remote/headless systems
+    if [ -n "${SSH_CONNECTION:-}" ] || [ -n "${SSH_TTY:-}" ]; then
+        print_warn "Active SSH session detected!"
+        local allow_ssh="y"
+        if [ -t 0 ]; then
+            read -r -p "Allow incoming SSH (OpenSSH / port 22) to prevent lockout? [Y/n]: " allow_ssh || allow_ssh="y"
+            allow_ssh="${allow_ssh:-y}"
+        fi
+        if [[ "$allow_ssh" =~ ^[Yy] ]]; then
+            ufw allow OpenSSH >/dev/null 2>&1 || ufw allow 22/tcp >/dev/null 2>&1 || true
+            print_pass "Added incoming SSH allow rule to prevent remote lockout."
+        fi
+    fi
+
     ufw --force enable
 
     if is_systemd; then

@@ -79,18 +79,15 @@ migrate_legacy_data() {
 
 ensure_data_dir() {
     migrate_legacy_data
-    mkdir -p "${DATA_DIR}" "${DATA_DIR}/librechat-data/images" "${DATA_DIR}/librechat-data/logs" "${DATA_DIR}/mongo_data"
-    if [[ -f "${SCRIPT_DIR}/docker-compose.yml" ]]; then
-        cp -f "${SCRIPT_DIR}/docker-compose.yml" "$COMPOSE_FILE"
+    mkdir -p "${DATA_DIR}" "${DATA_DIR}/librechat-data/images" "${DATA_DIR}/librechat-data/logs" "${DATA_DIR}/mongo_data" "${DATA_DIR}/meili_data"
+    if [[ ! -f "$COMPOSE_FILE" && -f "${SCRIPT_DIR}/docker-compose.yml" ]]; then
+        cp -p "${SCRIPT_DIR}/docker-compose.yml" "$COMPOSE_FILE"
     fi
-    if [[ -f "${SCRIPT_DIR}/index.html" ]]; then
-        cp -f "${SCRIPT_DIR}/index.html" "${DATA_DIR}/index.html"
+    if [[ ! -f "${DATA_DIR}/index.html" && -f "${SCRIPT_DIR}/index.html" ]]; then
+        cp -p "${SCRIPT_DIR}/index.html" "${DATA_DIR}/index.html"
     fi
-    if [[ -f "$CONFIG_YAML" ]] && grep -q "host.docker.internal" "$CONFIG_YAML" 2>/dev/null; then
-        print_info "Updating librechat.yaml to unified localhost configuration..."
-        cp -f "${SCRIPT_DIR}/librechat.yaml" "$CONFIG_YAML"
-    elif [[ ! -f "$CONFIG_YAML" && -f "${SCRIPT_DIR}/librechat.yaml" ]]; then
-        cp -f "${SCRIPT_DIR}/librechat.yaml" "$CONFIG_YAML"
+    if [[ ! -f "$CONFIG_YAML" && -f "${SCRIPT_DIR}/librechat.yaml" ]]; then
+        cp -p "${SCRIPT_DIR}/librechat.yaml" "$CONFIG_YAML"
     fi
 }
 
@@ -176,11 +173,32 @@ generate_secure_env() {
         return 0
     fi
 
-    local jwt_secret jwt_refresh creds_key creds_iv
+    local jwt_secret jwt_refresh creds_key creds_iv meili_key
     jwt_secret="$(generate_hex_secret 32)"
     jwt_refresh="$(generate_hex_secret 32)"
     creds_key="$(generate_hex_secret 32)"
     creds_iv="$(generate_hex_secret 16)"
+    meili_key="$(generate_hex_secret 32)"
+
+    # MongoDB authentication: let user choose a password or generate a random default
+    local mongo_user="librechat"
+    local mongo_pass=""
+    local mongo_pass_source="random"
+    if [ -t 0 ]; then
+        echo -en "  [?] Optional MongoDB password for user '${mongo_user}' (leave blank for random 192-bit password): "
+        read -rs mongo_pass || mongo_pass=""
+        echo
+        if [ -n "$mongo_pass" ]; then
+            mongo_pass_source="custom"
+        fi
+    fi
+    if [ -z "$mongo_pass" ]; then
+        mongo_pass="$(generate_hex_secret 24)"
+        mongo_pass_source="random"
+    fi
+
+    local mongo_pass_enc
+    mongo_pass_enc="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$mongo_pass" 2>/dev/null || printf '%s' "$mongo_pass")"
 
     cat > "$ENV_FILE" << EOF
 # ==============================================================================
@@ -192,10 +210,12 @@ generate_secure_env() {
 HOST=127.0.0.1
 PORT=${PORT}
 
-# Database Connection
-# If using Docker Compose: mongodb://librechat_mongodb:27017/LibreChat
-# If using Native Host:   mongodb://127.0.0.1:27017/LibreChat
-MONGO_URI=mongodb://127.0.0.1:27017/LibreChat
+# MongoDB Authentication (User-chosen or auto-generated random password)
+MONGO_INITDB_ROOT_USERNAME=${mongo_user}
+MONGO_INITDB_ROOT_PASSWORD=${mongo_pass}
+
+# Database Connection (Strictly localhost loopback with auth)
+MONGO_URI=mongodb://${mongo_user}:${mongo_pass_enc}@127.0.0.1:27017/LibreChat?authSource=admin
 
 # Cryptographic Authentication Secrets
 JWT_SECRET=${jwt_secret}
@@ -205,12 +225,19 @@ JWT_REFRESH_SECRET=${jwt_refresh}
 CREDS_KEY=${creds_key}
 CREDS_IV=${creds_iv}
 
+# MeiliSearch (Optional profile 'search', disabled by default)
+SEARCH=false
+MEILI_HOST=http://127.0.0.1:7700
+MEILI_HTTP_ADDR=127.0.0.1:7700
+MEILI_MASTER_KEY=${meili_key}
+MEILI_NO_ANALYTICS=true
+
 # Strict Privacy & Zero-Telemetry Settings
 TELEMETRY=false
 DISABLE_TELEMETRY=true
 CHECK_BALANCE=false
 
-# User Registration & Access Controls
+# User Registration & Access Controls (Set to false after creating your account!)
 ALLOW_REGISTRATION=true
 ALLOW_EMAIL_LOGIN=true
 ALLOW_SOCIAL_LOGIN=false
@@ -222,6 +249,13 @@ EOF
 
     chmod 600 "$ENV_FILE"
     print_pass "Generated $ENV_FILE with 256-bit random secrets (Permissions: 600)"
+    if [ "$mongo_pass_source" = "random" ]; then
+        print_info "MongoDB auth enabled with user '${mongo_user}' and an auto-generated random password."
+        print_info "Stored securely in: $ENV_FILE (view with: grep '^MONGO_INITDB_ROOT_PASSWORD=' \"$ENV_FILE\")"
+    else
+        print_info "MongoDB auth enabled with user '${mongo_user}' and your chosen password (stored in $ENV_FILE)."
+    fi
+    print_warn "Tip: After registering your first LibreChat account, set ALLOW_REGISTRATION=false in $ENV_FILE."
 }
 
 # -------------------------------------------------------------------------
@@ -409,9 +443,11 @@ install_docker_mode() {
     ensure_data_dir
     generate_secure_env
 
-    # Ensure MONGO_URI in .env is configured for unified localhost networking
-    if [ -f "$ENV_FILE" ]; then
-        sed -i 's|^MONGO_URI=.*|MONGO_URI=mongodb://127.0.0.1:27017/LibreChat|g' "$ENV_FILE"
+    # Only populate MONGO_URI when missing (never clobber custom/authenticated URIs)
+    if [ -f "$ENV_FILE" ] && ! grep -q '^MONGO_URI=.' "$ENV_FILE"; then
+        cp -p "$ENV_FILE" "${ENV_FILE}.bak.$(date +%F_%H%M%S)"
+        echo "MONGO_URI=mongodb://127.0.0.1:27017/LibreChat" >> "$ENV_FILE"
+        chmod 600 "$ENV_FILE"
     fi
 
     echo "Starting Docker containers in background..."
@@ -447,8 +483,9 @@ install_native_mode() {
         print_pass "LibreChat source repository already present at $APP_DIR"
     fi
 
-    # Link configuration
+    # Link configuration (preserve strict 0600 permissions on .env)
     cp -f "$ENV_FILE" "${APP_DIR}/.env"
+    chmod 600 "${APP_DIR}/.env"
     cp -f "$CONFIG_YAML" "${APP_DIR}/librechat.yaml"
 
     # Install dependencies
@@ -534,8 +571,10 @@ start_service() {
     if has_docker && ([ -f "$COMPOSE_FILE" ] || [ -f "${SCRIPT_DIR}/docker-compose.yml" ]); then
         print_info "Starting LibreChat & MongoDB stack via Docker Compose..."
         generate_secure_env
-        if [ -f "$ENV_FILE" ]; then
-            sed -i 's|^MONGO_URI=.*|MONGO_URI=mongodb://127.0.0.1:27017/LibreChat|g' "$ENV_FILE"
+        if [ -f "$ENV_FILE" ] && ! grep -q '^MONGO_URI=.' "$ENV_FILE"; then
+            cp -p "$ENV_FILE" "${ENV_FILE}.bak.$(date +%F_%H%M%S)"
+            echo "MONGO_URI=mongodb://127.0.0.1:27017/LibreChat" >> "$ENV_FILE"
+            chmod 600 "$ENV_FILE"
         fi
         run_compose up -d
         ensure_image_styling
@@ -562,9 +601,13 @@ stop_service() {
     print_info "Stopping LibreChat services..."
     local stopped=false
 
-    # 1. Check Docker
+    # 1. Check Docker (do NOT call ensure_data_dir on --stop)
     if has_docker && [ -f "$COMPOSE_FILE" ]; then
-        run_compose stop 2>/dev/null && stopped=true || true
+        if docker compose version >/dev/null 2>&1; then
+            (cd "$DATA_DIR" && docker compose -f "$COMPOSE_FILE" stop 2>/dev/null) && stopped=true || true
+        else
+            (cd "$DATA_DIR" && docker-compose -f "$COMPOSE_FILE" stop 2>/dev/null) && stopped=true || true
+        fi
     fi
 
     # 2. Check Native PID
@@ -645,14 +688,15 @@ EOF
 # -------------------------------------------------------------------------
 manage_autostart() {
     local action="${1:-status}"
-    local compose_candidates=("$COMPOSE_FILE" "${SCRIPT_DIR}/docker-compose.yml")
+    local compose_candidates=("$COMPOSE_FILE")
 
     case "$action" in
         disable|off|on-demand|--disable|--off|no)
             print_info "Configuring LibreChat stack for On-Demand mode (disabling autostart on boot)..."
             for cfile in "${compose_candidates[@]}"; do
                 if [ -f "$cfile" ]; then
-                    sed -i -E 's/restart:\s*(unless-stopped|always)/restart: "no"/g' "$cfile"
+                    cp -p "$cfile" "${cfile}.bak.$(date +%F_%H%M%S)"
+                    sed -i -E 's/restart:\s*(unless-stopped|always)\b/restart: "no"/g' "$cfile"
                 fi
             done
             if has_docker_engine; then
@@ -671,8 +715,8 @@ manage_autostart() {
             print_info "Configuring LibreChat stack for Auto-Start mode (starts on system boot)..."
             for cfile in "${compose_candidates[@]}"; do
                 if [ -f "$cfile" ]; then
-                    sed -i -E 's/restart:\s*"no"/restart: unless-stopped/g' "$cfile"
-                    sed -i -E 's/restart:\s*no/restart: unless-stopped/g' "$cfile"
+                    cp -p "$cfile" "${cfile}.bak.$(date +%F_%H%M%S)"
+                    sed -i -E 's/restart:\s*("no"|no)\b/restart: unless-stopped/g' "$cfile"
                 fi
             done
             if has_docker_engine; then

@@ -47,7 +47,8 @@ confirm_prompt() {
     local reply
 
     if [ "$AUTO_YES" -eq 1 ]; then
-        return 0
+        # Never let --yes silently override destructive default-"n" prompts (models, /swapfile, build-essential)
+        [ "$default" = "y" ] && return 0 || return 1
     fi
     if [ ! -t 0 ]; then
         [ "$default" = "y" ] && return 0 || return 1
@@ -312,7 +313,7 @@ do_uninstall() {
     # --- Swap file ---
     if [ -f "$SWAPFILE" ]; then
         echo "Found swap file: $SWAPFILE"
-        SWAP_ACTIVE=$(swapon --show=NAME --noheadings 2>/dev/null | grep -c "$SWAPFILE" || true)
+        SWAP_ACTIVE=$(swapon --show=NAME --noheadings 2>/dev/null | grep -cxF "$SWAPFILE" || true)
 
         if confirm_prompt "Remove the swap file ($SWAPFILE)?" "n"; then
             if [ "$SWAP_ACTIVE" -gt 0 ]; then
@@ -320,11 +321,11 @@ do_uninstall() {
                 sudo swapoff "$SWAPFILE"
             fi
             sudo rm -f "$SWAPFILE"
-            # Remove fstab entry safely with backup
-            if grep -q "$SWAPFILE" /etc/fstab 2>/dev/null; then
+            # Remove anchored fstab entry safely with backup
+            if grep -qE "^[[:space:]]*${SWAPFILE}[[:space:]]" /etc/fstab 2>/dev/null; then
                 echo "Removing swap entry from /etc/fstab..."
                 sudo cp -p /etc/fstab "/etc/fstab.bak.$(date +%F_%H%M%S)"
-                sudo sed -i "\|$SWAPFILE|d" /etc/fstab
+                sudo sed -i -E "\|^[[:space:]]*${SWAPFILE}[[:space:]]|d" /etc/fstab
             fi
             echo "Removed: $SWAPFILE"
             removed_something=true
