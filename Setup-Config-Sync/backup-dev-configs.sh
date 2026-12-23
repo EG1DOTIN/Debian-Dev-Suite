@@ -107,18 +107,19 @@ do_backup() {
         items_backed_up=$((items_backed_up + 1))
     fi
 
-    # 6. ~/.config/rclone (Google Drive config)
+    # 6. ~/.config/rclone (Google Drive config — may contain plaintext OAuth tokens)
     if [ -f "$TARGET_HOME/.config/rclone/rclone.conf" ]; then
-        local reply="y"
+        local reply="n"
         if [ -t 0 ]; then
-            echo -en "${BOLD}Include Google Drive rclone.conf authentication token? [Y/n]: ${RESET}"
-            read -r reply || reply="y"
-            reply="${reply:-y}"
+            echo -en "${BOLD}Include Google Drive rclone.conf (may contain unencrypted OAuth token)? [y/N]: ${RESET}"
+            read -r reply || reply="n"
+            reply="${reply:-n}"
         fi
         if [[ "$reply" =~ ^[Yy] ]]; then
             mkdir -p "$temp_dir/config/rclone"
             cp "$TARGET_HOME/.config/rclone/rclone.conf" "$temp_dir/config/rclone/"
-            echo -e "  ${GREEN}✓${RESET} ~/.config/rclone/rclone.conf (Encrypted Google Drive token)"
+            chmod 600 "$temp_dir/config/rclone/rclone.conf" 2>/dev/null || true
+            echo -e "  ${GREEN}✓${RESET} ~/.config/rclone/rclone.conf (Google Drive token — keep archive private)"
             items_backed_up=$((items_backed_up + 1))
         fi
     fi
@@ -138,23 +139,25 @@ do_backup() {
 
     echo
     echo "Compressing archives..."
-    cd "$temp_dir"
+    (
+        umask 077
+        cd "$temp_dir"
+        # Tar.gz archive
+        tar -czf "$tar_file" .
+        cp "$tar_file" "$latest_tar"
 
-    # Tar.gz archive
-    tar -czf "$tar_file" .
-    cp "$tar_file" "$latest_tar"
-
-    # Zip archive (if zip is installed, otherwise fallback)
-    if command -v zip >/dev/null 2>&1; then
-        zip -qr "$zip_file" .
-        cp "$zip_file" "$latest_zip"
-    else
-        # Auto-install zip or notify
-        if sudo apt install -y zip >/dev/null 2>&1; then
+        # Zip archive (if zip is installed, otherwise fallback)
+        if command -v zip >/dev/null 2>&1; then
+            zip -qr "$zip_file" .
+            cp "$zip_file" "$latest_zip"
+        elif [ "$EUID" -eq 0 ] && apt-get install -y zip >/dev/null 2>&1; then
+            zip -qr "$zip_file" .
+            cp "$zip_file" "$latest_zip"
+        elif [ "$EUID" -ne 0 ] && sudo apt-get install -y zip >/dev/null 2>&1; then
             zip -qr "$zip_file" .
             cp "$zip_file" "$latest_zip"
         fi
-    fi
+    )
 
     # Restrict permissions to owner only (chmod 600 protects OAuth tokens & dotfiles)
     chmod 600 "$tar_file" "$latest_tar" 2>/dev/null || true
@@ -179,14 +182,15 @@ do_backup() {
         echo -e "  ZIP file: ${BOLD}$zip_file${RESET}"
     fi
 
-    # Google Drive Sync (if mounted)
+    # Google Drive Sync (ONLY when actually mounted via FUSE)
     local gdrive_synced=false
-    if mountpoint -q "$TARGET_HOME/GoogleDrive" 2>/dev/null || [ -d "$TARGET_HOME/GoogleDrive" ]; then
+    if mountpoint -q "$TARGET_HOME/GoogleDrive" 2>/dev/null; then
         mkdir -p "$GDRIVE_DIR" 2>/dev/null || true
         chmod 700 "$GDRIVE_DIR" 2>/dev/null || true
         if cp "$tar_file" "$GDRIVE_DIR/" 2>/dev/null && cp "$latest_tar" "$GDRIVE_DIR/" 2>/dev/null; then
             if [ -f "$zip_file" ]; then cp "$zip_file" "$GDRIVE_DIR/" 2>/dev/null || true; fi
-            echo -e "${GREEN}✓ Synced to Google Drive: ${BOLD}$GDRIVE_DIR/dev-configs-latest.zip${RESET}"
+            if [ -f "$latest_zip" ]; then cp "$latest_zip" "$GDRIVE_DIR/" 2>/dev/null || true; fi
+            echo -e "${GREEN}✓ Synced to Google Drive: ${BOLD}$GDRIVE_DIR/dev-configs-latest.tar.gz${RESET}"
             gdrive_synced=true
         fi
     fi

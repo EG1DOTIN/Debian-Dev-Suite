@@ -662,11 +662,29 @@ doc_name = html.escape(sys.argv[2], quote=True)
 with open(html_path, 'r', encoding='utf-8') as f:
     content = f.read()
 
-# Strip any residual 36em or auto margin from Pandoc template
-content = re.sub(r'max-width:\s*36em;?', 'max-width: 100% !important;', content)
-content = re.sub(r'margin:\s*0\s+auto;?', 'margin: 0 !important;', content)
-content = re.sub(r'padding-left:\s*50px;?', 'padding-left: 0 !important;', content)
-content = re.sub(r'padding-right:\s*50px;?', 'padding-right: 0 !important;', content)
+# Strip any residual 36em or auto margin ONLY inside <style> blocks (never corrupt Markdown code blocks)
+def _normalize_style_block(match):
+    block = match.group(0)
+    block = re.sub(r'max-width:\s*36em;?', 'max-width: 100% !important;', block)
+    block = re.sub(r'margin:\s*0\s+auto;?', 'margin: 0 !important;', block)
+    block = re.sub(r'padding-left:\s*50px;?', 'padding-left: 0 !important;', block)
+    block = re.sub(r'padding-right:\s*50px;?', 'padding-right: 0 !important;', block)
+    return block
+
+content = re.sub(r'<style\b[^>]*>.*?</style>', _normalize_style_block, content, flags=re.IGNORECASE | re.DOTALL)
+
+# Enforce strict offline Content-Security-Policy (blocks external tracking/images/scripts)
+csp_meta = (
+    '<meta http-equiv="Content-Security-Policy" '
+    'content="default-src \'none\'; img-src data: file:; style-src \'unsafe-inline\'; '
+    'font-src data:; script-src \'unsafe-inline\'; connect-src \'none\'; object-src \'none\'; base-uri \'none\';">'
+)
+if 'http-equiv="Content-Security-Policy"' not in content:
+    head_match = re.search(r'<head\b[^>]*>', content, flags=re.IGNORECASE)
+    if head_match:
+        content = content[:head_match.end()] + '\n' + csp_meta + content[head_match.end():]
+    else:
+        content = csp_meta + '\n' + content
 
 navbar_html = f'''
 <nav class="top-navbar">
@@ -941,13 +959,15 @@ EOF_LAUNCHER
     $SUDO ln -sf "$dest_bin" "$dest_link"
 
     echo "[+] Step 4: Registering Desktop Application & MIME Types as 'MD-Viewer (Surf)'..."
+    local exec_bin="$dest_bin"
+    [[ "$exec_bin" == *" "* ]] && exec_bin="\"$exec_bin\""
     $SUDO mkdir -p "$dest_desktop"
     $SUDO tee "$dest_desktop/pandoc-md-viewer.desktop" > /dev/null << EOF_DESKTOP
 [Desktop Entry]
 Type=Application
 Name=MD-Viewer (Surf)
 Comment=Fast, beautiful Markdown viewer in Surf browser with Dark/Light modes, copy code buttons & Mermaid support
-Exec=$dest_bin %f
+Exec=$exec_bin %f
 Icon=text-html
 Terminal=false
 MimeType=text/markdown;text/x-markdown;text/plain;
@@ -957,6 +977,9 @@ EOF_DESKTOP
     if [ "$dest_desktop" != "$USER_DESKTOP_DIR" ]; then
         mkdir -p "$USER_DESKTOP_DIR"
         cp -f "$dest_desktop/pandoc-md-viewer.desktop" "$USER_DESKTOP_DIR/" 2>/dev/null || true
+        if [ "${EUID:-$(id -u)}" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
+            chown "${TARGET_USER}:${TARGET_GROUP}" "$USER_DESKTOP_DIR" "$USER_DESKTOP_DIR/pandoc-md-viewer.desktop" 2>/dev/null || true
+        fi
     fi
 
     # Update desktop database
@@ -971,17 +994,25 @@ EOF_DESKTOP
             cat << EOF_FM > "$RIGHT_CLICK_DIR/pandoc-md-viewer.desktop"
 [Desktop Entry]
 Name=Open with MD-Viewer (Surf)
-Exec=$dest_bin %f
+Exec=$exec_bin %f
 Icon=text-html
 EOF_FM
+            if [ "${EUID:-$(id -u)}" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
+                chown -R "${TARGET_USER}:${TARGET_GROUP}" "$FM_BASE/scripts" 2>/dev/null || true
+            fi
             echo "    Integrated right-click action for $(basename "$FM_BASE") ('Open with MD-Viewer (Surf)')."
         fi
     done
 
-    # Register default handler for markdown via xdg-mime
+    # Register default handler for markdown via xdg-mime as target user
     if command -v xdg-mime >/dev/null 2>&1; then
-        xdg-mime default pandoc-md-viewer.desktop text/markdown 2>/dev/null || true
-        xdg-mime default pandoc-md-viewer.desktop text/x-markdown 2>/dev/null || true
+        if [ "${EUID:-$(id -u)}" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
+            sudo -u "$TARGET_USER" env HOME="$TARGET_HOME" xdg-mime default pandoc-md-viewer.desktop text/markdown 2>/dev/null || true
+            sudo -u "$TARGET_USER" env HOME="$TARGET_HOME" xdg-mime default pandoc-md-viewer.desktop text/x-markdown 2>/dev/null || true
+        else
+            xdg-mime default pandoc-md-viewer.desktop text/markdown 2>/dev/null || true
+            xdg-mime default pandoc-md-viewer.desktop text/x-markdown 2>/dev/null || true
+        fi
     fi
 
     echo
@@ -1064,7 +1095,7 @@ uninstall_viewer() {
 ###############################################################################
 
 case "${1:-}" in
-    --install|-i|"")
+    --install|-i)
         install_viewer
         ;;
 
@@ -1076,7 +1107,7 @@ case "${1:-}" in
         show_status
         ;;
 
-    --help|-h)
+    --help|-h|"")
         show_help
         ;;
 

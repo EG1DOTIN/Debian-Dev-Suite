@@ -12,17 +12,18 @@ services:
     container_name: librechat_app
     restart: "no"
     network_mode: "host"
+    security_opt:
+      - no-new-privileges:true
     environment:
       - HOST=127.0.0.1
       - PORT=3080
-      - MONGO_URI=mongodb://127.0.0.1:27017/LibreChat
       - CONFIG_PATH=/app/librechat.yaml
       - TELEMETRY=false
       - DISABLE_TELEMETRY=true
       - CHECK_BALANCE=false
       - ALLOW_REGISTRATION=${ALLOW_REGISTRATION:-true}
       - ALLOW_SOCIAL_LOGIN=false
-      - SEARCH=${SEARCH:-true}
+      - SEARCH=${SEARCH:-false}
       - MEILI_HOST=http://127.0.0.1:7700
       - MEILI_MASTER_KEY=${MEILI_MASTER_KEY:-}
     env_file:
@@ -31,6 +32,8 @@ services:
       - type: bind
         source: ./librechat.yaml
         target: /app/librechat.yaml
+      # NOTE: index.html bind-mount provides the custom image lightbox; if updating :latest causes blank UI,
+      # comment out these 3 lines so LibreChat serves its matching bundled asset hashes.
       - type: bind
         source: ./index.html
         target: /app/client/dist/index.html
@@ -42,22 +45,28 @@ services:
         target: /app/api/logs
     depends_on:
       - mongodb
-      - meilisearch
 
   mongodb:
     image: mongo:6.0
     container_name: librechat_mongodb
     restart: "no"
     network_mode: "host"
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - .env
     volumes:
       - ./mongo_data:/data/db
-    command: mongod --noauth --bind_ip 127.0.0.1
+    command: mongod --auth --bind_ip 127.0.0.1
 
   meilisearch:
     image: getmeili/meilisearch:v1.12.0
     container_name: librechat_meilisearch
+    profiles: ["search"]
     restart: "no"
     network_mode: "host"
+    security_opt:
+      - no-new-privileges:true
     environment:
       - MEILI_HOST=http://127.0.0.1:7700
       - MEILI_HTTP_ADDR=127.0.0.1:7700

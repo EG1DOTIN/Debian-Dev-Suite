@@ -95,6 +95,12 @@ if [[ "${1:-}" == "--help" ]] || [[ "${1:-}" == "-h" ]]; then
     exit 0
 fi
 
+if [[ $# -gt 0 ]] && [[ "$1" != "--status" ]] && [[ "$1" != "-s" ]]; then
+    echo -e "${RED}Unknown option: $1${RESET}" >&2
+    echo "Usage: ./doctor.sh [--status | -s | --help | -h]" >&2
+    exit 1
+fi
+
 # ---------------------------------------------------------------------------
 # Diagnostic Header
 # ---------------------------------------------------------------------------
@@ -169,10 +175,12 @@ else
     check_result "WARN" "Vector Instructions" "Legacy CPU (SSE2/SSSE3 only). Lacks AVX/SSE4.2 (Use Setup-LLAMA-CPP-LEGACY for local AI)."
 fi
 
-# RAM & Swap
-TOTAL_RAM_MB=$(free -m 2>/dev/null | awk '/^Mem:/{print $2}' || echo 0)
+# RAM & Swap (force C locale so Mem:/Swap: labels match regardless of system language)
+TOTAL_RAM_MB=$(LC_ALL=C free -m 2>/dev/null | awk '/^Mem:/{print $2}' || true)
+[ -n "$TOTAL_RAM_MB" ] || TOTAL_RAM_MB=0
 TOTAL_RAM_GB=$(awk "BEGIN {printf \"%.1f\", $TOTAL_RAM_MB / 1024}")
-SWAP_MB=$(free -m 2>/dev/null | awk '/^Swap:/{print $2}' || echo 0)
+SWAP_MB=$(LC_ALL=C free -m 2>/dev/null | awk '/^Swap:/{print $2}' || true)
+[ -n "$SWAP_MB" ] || SWAP_MB=0
 
 if [ "$TOTAL_RAM_MB" -ge 7000 ]; then
     check_result "PASS" "Physical RAM" "${TOTAL_RAM_GB} GB (${TOTAL_RAM_MB} MB) — High capacity (Great for 7B/8B LLMs)"
@@ -223,19 +231,37 @@ fi
 # ---------------------------------------------------------------------------
 print_section "5. Debian-Dev-Suite Modules Verification"
 
-# 1. Setup-LLAMA-CPP (and Legacy)
+# 1. Setup-LLAMA-CPP (single active variant based on hardware: Modern vs Legacy)
+LLAMA_VARIANT_FILE="$TARGET_HOME/.local/share/dev-setups/llama-cpp-variant"
+LLAMA_RECOMMENDED="modern"
+if [ "${ARCH:-x86_64}" != "x86_64" ] && [ "${ARCH:-x86_64}" != "aarch64" ]; then
+    LLAMA_RECOMMENDED="legacy"
+elif [ "$TOTAL_RAM_MB" -lt 3500 ]; then
+    LLAMA_RECOMMENDED="legacy"
+elif [ -r /proc/cpuinfo ] && [ "${ARCH:-x86_64}" = "x86_64" ] && ! grep -qm1 -E '\bavx\b' /proc/cpuinfo; then
+    LLAMA_RECOMMENDED="legacy"
+fi
+
 if [ -x "$TARGET_HOME/llama.cpp/build/bin/llama-cli" ]; then
-    MODEL_COUNT=$(find "$TARGET_HOME/models" -maxdepth 2 -type f -name "*.gguf" 2>/dev/null | wc -l || echo 0)
-    if curl -s -m 1 "http://127.0.0.1:8080/health" >/dev/null 2>&1 || curl -s -m 1 "http://127.0.0.1:8080/v1/models" >/dev/null 2>&1; then
-        check_result "PASS" "Setup-LLAMA-CPP" "Installed at ~/llama.cpp & server active on :8080 ($MODEL_COUNT .gguf models)"
-    else
-        check_result "PASS" "Setup-LLAMA-CPP" "Installed at ~/llama.cpp ($MODEL_COUNT .gguf models in ~/models)"
+    MODEL_COUNT=0
+    [ -d "$TARGET_HOME/models" ] && MODEL_COUNT=$(find "$TARGET_HOME/models" -maxdepth 2 -type f -name "*.gguf" 2>/dev/null | wc -l | tr -d ' ')
+    ACTIVE_VARIANT="modern"
+    if [ -f "$LLAMA_VARIANT_FILE" ]; then
+        ACTIVE_VARIANT="$(head -n1 "$LLAMA_VARIANT_FILE" | tr -d '[:space:]')"
+    elif [ -f "$TARGET_HOME/llama.cpp/build/compile_commands.json" ] && grep -q -- "-DGGML_AVX=OFF\|-mno-avx" "$TARGET_HOME/llama.cpp/build/compile_commands.json" 2>/dev/null; then
+        ACTIVE_VARIANT="legacy"
     fi
-elif [ -x "$TARGET_HOME/llama.cpp-legacy/build/bin/llama-cli" ]; then
-    MODEL_COUNT=$(find "$TARGET_HOME/models" -maxdepth 2 -type f -name "*.gguf" 2>/dev/null | wc -l || echo 0)
-    check_result "PASS" "Setup-LLAMA-CPP-LEGACY" "Installed at ~/llama.cpp-legacy ($MODEL_COUNT .gguf models)"
+    if [ "$ACTIVE_VARIANT" = "legacy" ]; then
+        check_result "PASS" "Setup-LLAMA-CPP-LEGACY" "Active variant: legacy at ~/llama.cpp ($MODEL_COUNT .gguf models; hardware recommends: $LLAMA_RECOMMENDED)"
+    elif curl -s -m 1 "http://127.0.0.1:8080/health" >/dev/null 2>&1 || curl -s -m 1 "http://127.0.0.1:8080/v1/models" >/dev/null 2>&1; then
+        check_result "PASS" "Setup-LLAMA-CPP" "Active variant: modern at ~/llama.cpp & server active on :8080 ($MODEL_COUNT .gguf models)"
+    else
+        check_result "PASS" "Setup-LLAMA-CPP" "Active variant: modern at ~/llama.cpp ($MODEL_COUNT .gguf models; hardware recommends: $LLAMA_RECOMMENDED)"
+    fi
+elif [ "$LLAMA_RECOMMENDED" = "legacy" ]; then
+    check_result "INFO" "Setup-LLAMA-CPP-LEGACY" "Not installed (Recommended for this hardware: cd Setup-LLAMA-CPP-LEGACY && ./setup-LLAMA.CPP.sh --install)"
 else
-    check_result "INFO" "Setup-LLAMA-CPP" "Not installed (cd Setup-LLAMA-CPP or Setup-LLAMA-CPP-LEGACY && ./setup-LLAMA.CPP.sh --install)"
+    check_result "INFO" "Setup-LLAMA-CPP" "Not installed (Recommended for this hardware: cd Setup-LLAMA-CPP && ./setup-LLAMA.CPP.sh --install)"
 fi
 
 # 2. Setup-Dev-Tools
@@ -284,7 +310,8 @@ fi
 
 # 5. Setup-Geany
 if command -v geany >/dev/null 2>&1; then
-    THEME_COUNT=$(find "$TARGET_HOME/.config/geany/colorschemes" -type f -name "*.conf" 2>/dev/null | wc -l || echo 0)
+    THEME_COUNT=0
+    [ -d "$TARGET_HOME/.config/geany/colorschemes" ] && THEME_COUNT=$(find "$TARGET_HOME/.config/geany/colorschemes" -type f -name "*.conf" 2>/dev/null | wc -l | tr -d ' ')
     if [ "$THEME_COUNT" -gt 0 ]; then
         check_result "PASS" "Setup-Geany" "Installed ($THEME_COUNT dark themes configured)"
     else
@@ -310,16 +337,19 @@ fi
 
 # 8. Setup-Config-Sync
 if [ -d "$TARGET_HOME/Debian-Dev-Backups" ] || [ -d "$TARGET_HOME/GoogleDrive/Debian-Dev-Backups" ]; then
-    LOCAL_BACKUPS=$(find "$TARGET_HOME/Debian-Dev-Backups" -type f 2>/dev/null | wc -l || echo 0)
+    LOCAL_BACKUPS=0
+    [ -d "$TARGET_HOME/Debian-Dev-Backups" ] && LOCAL_BACKUPS=$(find "$TARGET_HOME/Debian-Dev-Backups" -type f 2>/dev/null | wc -l | tr -d ' ')
     check_result "PASS" "Setup-Config-Sync" "Active ($LOCAL_BACKUPS local backup archives found)"
 else
     check_result "INFO" "Setup-Config-Sync" "Available in Setup-Config-Sync/backup-dev-configs.sh"
 fi
 
 # 9. Setup-Local-GitHub
-if curl -s -f -o /dev/null "http://127.0.0.1:3000/" 2>/dev/null; then
+if curl -s -m 2 -o /dev/null -w "%{http_code}" "http://127.0.0.1:3000/" 2>/dev/null | grep -qE '^(2|3|401|403)'; then
     check_result "PASS" "Setup-Local-GitHub" "Active & running on http://127.0.0.1:3000"
-elif [ -d "$TARGET_HOME/.local/share/dev-setups/forgejo" ] || [ -d "$TARGET_HOME/forgejo-data" ] || [ -d "$SCRIPT_DIR/../Setup-Local-GitHub/forgejo-data" ]; then
+elif curl -s -k -m 2 -o /dev/null -w "%{http_code}" "https://127.0.0.1:3000/" 2>/dev/null | grep -qE '^(2|3|401|403)'; then
+    check_result "PASS" "Setup-Local-GitHub" "Active & running on https://127.0.0.1:3000 (TLS)"
+elif [ -d "$TARGET_HOME/.local/share/dev-setups/forgejo" ] || [ -d "$SCRIPT_DIR/../Setup-Local-GitHub/forgejo-data" ]; then
     check_result "INFO" "Setup-Local-GitHub" "Configured & ready (currently stopped, start via: ./Setup-Local-GitHub/forgejo-localhost.sh start)"
 else
     check_result "INFO" "Setup-Local-GitHub" "Available in Setup-Local-GitHub/forgejo-localhost.sh"
@@ -480,6 +510,8 @@ echo
 
 if [ "$FAILED_CHECKS" -gt 0 ]; then
     echo -e "${RED}${BOLD}Action Required:${RESET} Critical issues detected (such as clock desync). Please review items marked with [✖]."
+    echo
+    exit 1
 elif [ "$WARNING_CHECKS" -gt 0 ]; then
     echo -e "${YELLOW}${BOLD}System Ready with Warnings:${RESET} Core items are functional. Review items marked with [⚠] for optimal performance."
 else

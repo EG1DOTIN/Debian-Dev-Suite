@@ -25,9 +25,31 @@ else
     APP_DIR="${SCRIPT_DIR}/easy-hindi-typing"
     SERVER_PY="${SCRIPT_DIR}/main.py"
 fi
+TARGET_GROUP="$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")"
 RUN_UID="${EUID:-$(id -u)}"
-PID_FILE="/tmp/easy_hindi_typing_${RUN_UID}.pid"
-LOG_FILE="/tmp/easy_hindi_typing_${RUN_UID}.log"
+_init_state_dir() {
+    local base_dir=""
+    if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "${XDG_RUNTIME_DIR}" ] && [ ! -L "${XDG_RUNTIME_DIR}" ]; then
+        local rt_uid rt_mode
+        rt_uid="$(stat -c '%u' "${XDG_RUNTIME_DIR}" 2>/dev/null || echo "")"
+        rt_mode="$(stat -c '%a' "${XDG_RUNTIME_DIR}" 2>/dev/null || echo "")"
+        if [ "$rt_uid" = "$RUN_UID" ] && [ "$rt_mode" = "700" ]; then
+            base_dir="${XDG_RUNTIME_DIR}/easy-hindi-typing"
+        fi
+    fi
+    if [ -z "$base_dir" ]; then
+        base_dir="${TARGET_HOME}/.local/state/easy-hindi-typing"
+    fi
+    mkdir -p "$base_dir"
+    chmod 700 "$base_dir" 2>/dev/null || true
+    if [ "$RUN_UID" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
+        chown "$TARGET_USER:$TARGET_GROUP" "$base_dir" 2>/dev/null || true
+    fi
+    printf '%s' "$base_dir"
+}
+STATE_DIR="$(_init_state_dir)"
+PID_FILE="${STATE_DIR}/server.pid"
+LOG_FILE="${STATE_DIR}/server.log"
 DEFAULT_PORT=8765
 PORT="${DEFAULT_PORT}"
 
@@ -42,23 +64,35 @@ log_ok() { echo -e "${GREEN}[OK]${NC} $1"; }
 log_warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
 log_err() { echo -e "${RED}[ERROR]${NC} $1"; }
 
+_is_easy_hindi_pid() {
+    local pid="$1"
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 1
+    local cmdline=""
+    [ -r "/proc/${pid}/cmdline" ] && cmdline="$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)"
+    case "$cmdline" in
+        *easy-hindi-typing*|*Setup-Hinglish/main.py*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 is_server_running() {
     if [ -f "${PID_FILE}" ]; then
         local pid
         pid=$(cat "${PID_FILE}" 2>/dev/null || true)
-        if [ -n "${pid}" ] && kill -0 "${pid}" 2>/dev/null; then
+        if _is_easy_hindi_pid "${pid}"; then
             return 0
         fi
     fi
-    # Check if port is listening
-    if command -v ss >/dev/null 2>&1; then
-        if ss -tulpn 2>/dev/null | grep -q ":${PORT}\b"; then
-            return 0
-        fi
-    elif command -v netstat >/dev/null 2>&1; then
-        if netstat -tulpn 2>/dev/null | grep -q ":${PORT}\b"; then
-            return 0
-        fi
+    # Verify an Easy Hindi Typing instance responds on localhost (never match unrelated services)
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - "${PORT}" <<'PYEOF' >/dev/null 2>&1 && return 0 || true
+import sys, urllib.request
+port = int(sys.argv[1])
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+with opener.open(f"http://127.0.0.1:{port}/index.html", timeout=0.6) as resp:
+    body = resp.read(2048).decode("utf-8", errors="ignore")
+    sys.exit(0 if "Easy Hindi Typing" in body else 1)
+PYEOF
     fi
     return 1
 }
@@ -112,7 +146,7 @@ stop_server() {
     if [ -f "${PID_FILE}" ]; then
         local pid
         pid=$(cat "${PID_FILE}" 2>/dev/null || true)
-        if [ -n "${pid}" ] && kill -0 "${pid}" 2>/dev/null; then
+        if _is_easy_hindi_pid "${pid}"; then
             kill "${pid}" 2>/dev/null || true
             stopped=true
             log_ok "Easy Hindi Typing server stopped (PID: ${pid})."
@@ -120,19 +154,15 @@ stop_server() {
         rm -f "${PID_FILE}"
     fi
 
-    # Try killing by port/process match if needed
-    local found_pids
-    found_pids=$(pgrep -f "easy-hindi-typing.*(server|main)\.py|Setup-Hinglish/main\.py" 2>/dev/null || true)
-    if [ -n "${found_pids}" ]; then
-        kill ${found_pids} 2>/dev/null || true
-        stopped=true
-        log_ok "Easy Hindi Typing server stopped (PID: ${found_pids})."
-    fi
-
-    # Ensure port 8765 is freed if fuser is available
-    if command -v fuser >/dev/null 2>&1; then
-        fuser -k "${PORT}/tcp" >/dev/null 2>&1 || true
-    fi
+    # Match only Python processes running Easy Hindi Typing (never blind fuser -k)
+    local found_pid
+    while IFS= read -r found_pid; do
+        if _is_easy_hindi_pid "${found_pid}"; then
+            kill "${found_pid}" 2>/dev/null || true
+            stopped=true
+            log_ok "Easy Hindi Typing server stopped (PID: ${found_pid})."
+        fi
+    done < <(pgrep -f "^([^ ]*/)?python3(\.[0-9]+)? .*(easy-hindi-typing.*(server|main)\.py|Setup-Hinglish/main\.py)" 2>/dev/null || true)
 
     if [ "$stopped" = true ]; then
         return 0
@@ -186,6 +216,8 @@ install_desktop_entry() {
     fi
 
     local desktop_path="${apps_dir}/easy-hindi-typing.desktop"
+    local exec_cmd="${bin_dir}/easy-hindi-typing"
+    [[ "$exec_cmd" == *" "* ]] && exec_cmd="\"${exec_cmd}\""
     cat > "${desktop_path}" <<EOF
 [Desktop Entry]
 Version=1.0
@@ -193,7 +225,7 @@ Type=Application
 Name=Easy Hindi Typing
 GenericName=Hinglish to Hindi Offline Typing
 Comment=100% Offline Hinglish to Hindi Typing App with Word Suggestions
-Exec=${bin_dir}/easy-hindi-typing
+Exec=${exec_cmd}
 Icon=easy-hindi-typing
 Terminal=false
 Categories=Utility;TextEditor;Office;
@@ -201,7 +233,14 @@ Keywords=hindi;hinglish;typing;devanagari;transliteration;
 StartupNotify=true
 EOF
 
-    chmod +x "${desktop_path}"
+    chmod 644 "${desktop_path}"
+    if [ "${EUID:-$(id -u)}" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
+        chown -R "${TARGET_USER}:${TARGET_GROUP}" "${CANONICAL_APP_DIR}" "${bin_dir}/easy-hindi-typing" "${desktop_path}" 2>/dev/null || true
+        chown "${TARGET_USER}:${TARGET_GROUP}" "${icons_dir}/easy-hindi-typing.svg" "${icons_fallback}/easy-hindi-typing.svg" 2>/dev/null || true
+        for parent_dir in "${TARGET_HOME}/.local" "${TARGET_HOME}/.local/share" "${bin_dir}" "${apps_dir}" "${icons_dir}" "${icons_fallback}" "${TARGET_HOME}/.local/share/dev-setups"; do
+            [ -d "$parent_dir" ] && chown "${TARGET_USER}:${TARGET_GROUP}" "$parent_dir" 2>/dev/null || true
+        done
+    fi
     log_ok "Desktop entry installed at: ${desktop_path}"
     if command -v update-desktop-database >/dev/null 2>&1; then
         update-desktop-database "${apps_dir}" >/dev/null 2>&1 || true

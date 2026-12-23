@@ -190,9 +190,9 @@
     const cursorPos = editor.selectionStart;
     const text = editor.value;
 
-    // Find the word immediately preceding the cursor
+    // Find the word immediately preceding the cursor (ignore pure digit tokens like 2025)
     const textBeforeCaret = text.substring(0, cursorPos);
-    const match = textBeforeCaret.match(/([a-zA-Z0-9]+)$/);
+    const match = textBeforeCaret.match(/([a-zA-Z0-9]*[a-zA-Z][a-zA-Z0-9]*)$/);
 
     if (match) {
       activeWord = match[1];
@@ -289,7 +289,7 @@
     const cursorPos = editor.selectionStart;
     const text = editor.value;
     const textBeforeCaret = text.substring(0, cursorPos);
-    const match = textBeforeCaret.match(/([a-zA-Z0-9]+)$/);
+    const match = textBeforeCaret.match(/([a-zA-Z0-9]*[a-zA-Z][a-zA-Z0-9]*)$/);
 
     if (match) {
       activeWord = match[1];

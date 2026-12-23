@@ -121,13 +121,20 @@ def extract_images_from_zip(zip_path: Path, dest_dir: Path, dry_run: bool = Fals
                 continue
 
             dest_file = dest_dir / filename
+            if info.file_size > 50 * 1024 * 1024:
+                continue
             if not dry_run:
                 with z.open(info) as src:
-                    data = src.read()
+                    data = src.read(50 * 1024 * 1024 + 1)
+                if len(data) > 50 * 1024 * 1024:
+                    continue
                 if "." not in filename and len(data) >= 16:
                     ext = guess_image_extension(data[:16])
                     if ext:
                         dest_file = dest_dir / f"{filename}{ext}"
+                if dest_file.exists():
+                    digest = hashlib.sha256(data).hexdigest()[:12]
+                    dest_file = dest_dir / f"{dest_file.stem}_{digest}{dest_file.suffix}"
                 with open(dest_file, "wb") as f_out:
                     f_out.write(data)
                 extracted_count += 1
@@ -234,7 +241,10 @@ def copy_takeout_image(
         return None
 
     dest_dir.mkdir(parents=True, exist_ok=True)
-    filename = preferred_name or src_path.name
+    raw_name = preferred_name if preferred_name else src_path.name
+    filename = Path(str(raw_name).replace("\x00", "")).name
+    if not filename or filename in (".", ".."):
+        return None
     dest_file = dest_dir / filename
     if dest_file.is_file():
         try:

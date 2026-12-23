@@ -113,15 +113,19 @@ def parse_takeout_html(
 
                         dest_file = None
                         if base_dir and not href.startswith(("http://", "https://", "data:")):
-                            local_img = Path(base_dir) / href
-                            if local_img.is_file() and images_dest_dir:
-                                dest_file = copy_takeout_image(local_img, images_dest_dir)
-                            elif local_img.is_file() and not images_dest_dir:
-                                data_uri = file_to_data_uri(str(local_img))
-                                if data_uri:
-                                    return f"\n\n[![Attached Image: {name}]({data_uri})]({data_uri})\n\n"
+                            if not os.path.isabs(href) and "\x00" not in href:
+                                root_res = Path(base_dir).resolve()
+                                local_img = (root_res / href).resolve()
+                                if local_img.is_relative_to(root_res) and local_img.is_file():
+                                    if images_dest_dir:
+                                        dest_file = copy_takeout_image(local_img, images_dest_dir)
+                                    else:
+                                        data_uri = file_to_data_uri(str(local_img))
+                                        if data_uri:
+                                            return f"\n\n[![Attached Image: {name}]({data_uri})]({data_uri})\n\n"
                         elif href.startswith("data:image/") and images_dest_dir:
-                            dest_file = save_base64_data_to_file(href, images_dest_dir, preferred_filename=name)
+                            safe_pref = None if name.startswith("data:") else name[:80]
+                            dest_file = save_base64_data_to_file(href, images_dest_dir, preferred_filename=safe_pref)
 
                         if dest_file:
                             img_url = f"/images/{dest_file}"
@@ -151,16 +155,20 @@ def parse_takeout_html(
                 linked_image_stems.add(src_stem)
                 dest_file = None
                 if base_dir and not img_src.startswith(("http://", "https://", "data:")):
-                    local_img = Path(base_dir) / img_src
-                    if local_img.is_file() and images_dest_dir:
-                        dest_file = copy_takeout_image(local_img, images_dest_dir)
-                    elif local_img.is_file() and not images_dest_dir:
-                        data_uri = file_to_data_uri(str(local_img))
-                        if data_uri:
-                            prompt_text += f"\n\n[![Attached Image: {img_src}]({data_uri})]({data_uri})"
-                            dest_file = "data_uri"
+                    ext_chk = os.path.splitext(img_src)[1].lower()
+                    if ext_chk in (".png", ".jpg", ".jpeg", ".webp", ".gif") and not os.path.isabs(img_src) and "\x00" not in img_src:
+                        root_res = Path(base_dir).resolve()
+                        local_img = (root_res / img_src).resolve()
+                        if local_img.is_relative_to(root_res) and local_img.is_file():
+                            if images_dest_dir:
+                                dest_file = copy_takeout_image(local_img, images_dest_dir)
+                            else:
+                                data_uri = file_to_data_uri(str(local_img))
+                                if data_uri:
+                                    prompt_text += f"\n\n[![Attached Image: {img_src}]({data_uri})]({data_uri})"
+                                    dest_file = "data_uri"
                 elif img_src.startswith("data:image/") and images_dest_dir:
-                    dest_file = save_base64_data_to_file(img_src, images_dest_dir, preferred_filename=img_src)
+                    dest_file = save_base64_data_to_file(img_src, images_dest_dir, preferred_filename=None)
 
                 if dest_file != "data_uri":
                     if dest_file:

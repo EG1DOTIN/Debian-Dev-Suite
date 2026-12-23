@@ -101,6 +101,8 @@ class MainWindow(QMainWindow):
         self._saved_maximized: bool = bool(saved_prefs["is_maximized"])
         self._current_col_count = 2
         self.zoom_scale: float = float(saved_prefs["zoom_scale"])
+        self.capture_default_mode: str = str(saved_prefs["capture_default_mode"])
+        self.drawing_default_mode: str = str(saved_prefs["drawing_default_mode"])
 
         self.module_cards: Dict[str, ModuleCardWidget] = {}
         self.current_filter_category = "All"
@@ -330,6 +332,12 @@ class MainWindow(QMainWindow):
         for idx, mod in enumerate(MODULES_CONFIG):
             card = ModuleCardWidget(mod)
             card.action_triggered.connect(self.handle_module_action)
+            if mod["id"] == "capture":
+                card.set_capture_mode(self.capture_default_mode)
+                card.capture_mode_changed.connect(self._on_capture_mode_changed)
+            elif mod["id"] == "drawing":
+                card.set_drawing_mode(self.drawing_default_mode)
+                card.drawing_mode_changed.connect(self._on_drawing_mode_changed)
             self.module_cards[mod["id"]] = card
             self.grid_layout.addWidget(card, idx // self._current_col_count, idx % self._current_col_count)
 
@@ -662,9 +670,21 @@ class MainWindow(QMainWindow):
                 "console_expanded": self.console_expanded,
                 "compact_console_size": self.compact_console_size,
                 "is_maximized": self.isMaximized(),
+                "capture_default_mode": self.capture_default_mode,
+                "drawing_default_mode": self.drawing_default_mode,
             },
             self._prefs_path,
         )
+
+    def _on_capture_mode_changed(self, mode: str) -> None:
+        """Persist Setup-Capture Video (SSR) vs Screenshot (Flameshot) checkbox immediately."""
+        self.capture_default_mode = "video" if mode == "video" else "screenshot"
+        self._save_prefs()
+
+    def _on_drawing_mode_changed(self, mode: str) -> None:
+        """Persist Setup-Drawing KolourPaint vs Xournal++ checkbox immediately."""
+        self.drawing_default_mode = "kolourpaint" if mode == "kolourpaint" else "xournalpp"
+        self._save_prefs()
 
     def _post_zoom_reflow(self) -> None:
         if not self._closing:
@@ -1175,6 +1195,32 @@ class MainWindow(QMainWindow):
             return
 
         if launch_type == "gui" and launch_cmd:
+            if module["id"] == "capture":
+                mode = card.get_capture_mode() if card else self.capture_default_mode
+                if mode == "video":
+                    if not shutil.which("simplescreenrecorder"):
+                        QMessageBox.warning(
+                            self,
+                            "SimpleScreenRecorder Not Installed",
+                            "SimpleScreenRecorder is not installed yet.\nClick 'Complete Install' on Setup-Capture first.",
+                        )
+                        return
+                    launch_cmd = "simplescreenrecorder"
+                else:
+                    launch_cmd = "flameshot gui"
+            elif module["id"] == "drawing":
+                mode = card.get_drawing_mode() if card else self.drawing_default_mode
+                if mode == "kolourpaint":
+                    if not shutil.which("kolourpaint"):
+                        QMessageBox.warning(
+                            self,
+                            "KolourPaint Not Installed",
+                            "KolourPaint is not installed yet.\nClick 'Install' on Setup-Drawing first.",
+                        )
+                        return
+                    launch_cmd = "kolourpaint"
+                else:
+                    launch_cmd = "xournalpp"
             try:
                 subprocess.Popen(shlex.split(launch_cmd), cwd=str(REPO_ROOT), start_new_session=True)
                 self.append_console_html(f"<b style='color:{COLOR_CYAN}'>[LAUNCH]</b> Launched GUI application: {html.escape(launch_cmd)}<br>")
@@ -1280,11 +1326,19 @@ class MainWindow(QMainWindow):
                         f"<b style='color:{COLOR_RED}'>[SETTINGS ERROR]</b> {html.escape(item['title'])}: {html.escape(str(exc))}<br>"
                     )
 
-            for item, cmd, label in root_cmds:
+            if root_cmds:
+                labels_summary = ", ".join(f"{item['title']} -> {lbl}" for item, _, lbl in root_cmds)
                 self.append_console_html(
-                    f"<b style='color:{COLOR_CYAN}'>[SETTINGS]</b> Requesting root authorization for {html.escape(item['title'])} -> <b>{label}</b>...<br>"
+                    f"<b style='color:{COLOR_CYAN}'>[SETTINGS]</b> Requesting root authorization for {html.escape(labels_summary)}...<br>"
                 )
-                self.execute_shell_command(cmd, REPO_ROOT, item["id"])
+                if len(root_cmds) == 1:
+                    item, cmd, _ = root_cmds[0]
+                    self.execute_shell_command(cmd, REPO_ROOT, item["id"])
+                else:
+                    chained = " && ".join(
+                        " ".join(shlex.quote(arg) for arg in cmd) for _, cmd, _ in root_cmds
+                    )
+                    self.execute_shell_command(["pkexec", "bash", "-c", chained], REPO_ROOT, root_cmds[0][0]["id"])
 
             if user_applied > 0 and not root_cmds:
                 self.refresh_all_statuses()

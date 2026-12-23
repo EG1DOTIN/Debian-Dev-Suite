@@ -71,8 +71,14 @@ do_install() {
 
     echo "2. Deploying ~/.tmux.conf..."
     if [ -f "$TARGET_CONF" ]; then
-        echo -e "  ${YELLOW}Existing ~/.tmux.conf detected. Creating backup at $TARGET_HOME/.tmux.conf.bak...${RESET}"
-        cp -p "$TARGET_CONF" "$TARGET_HOME/.tmux.conf.bak"
+        if [ ! -f "$TARGET_HOME/.tmux.conf.bak" ]; then
+            echo -e "  ${YELLOW}Backing up original ~/.tmux.conf to $TARGET_HOME/.tmux.conf.bak...${RESET}"
+            cp -p "$TARGET_CONF" "$TARGET_HOME/.tmux.conf.bak"
+        else
+            local ts_bak="$TARGET_HOME/.tmux.conf.bak.$(date +%F_%H%M%S)"
+            echo -e "  ${YELLOW}Preserving existing ~/.tmux.conf.bak; saving current config to $ts_bak...${RESET}"
+            cp -p "$TARGET_CONF" "$ts_bak"
+        fi
     fi
 
     cp "$SCRIPT_DIR/tmux.conf" "$TARGET_CONF"
@@ -158,13 +164,15 @@ do_uninstall() {
 }
 
 case "${1:-}" in
-    --install)   do_install ;;
-    --uninstall) do_uninstall ;;
-    --status)    do_status ;;
-    --help|-h)
-        echo "Usage: $0 [--install | --uninstall | --status | --help]"
+    --install|-i)   do_install ;;
+    --uninstall|-u) do_uninstall ;;
+    --status|-s)    do_status ;;
+    --help|-h|"")
+        echo "Usage: $0 [--install|-i | --uninstall|-u | --status|-s | --help|-h]"
         ;;
     *)
-        do_install
+        echo -e "${RED}Unknown option: $1${RESET}" >&2
+        echo "Usage: $0 [--install|-i | --uninstall|-u | --status|-s | --help|-h]" >&2
+        exit 1
         ;;
 esac

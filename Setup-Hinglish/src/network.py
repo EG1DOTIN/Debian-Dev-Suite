@@ -12,17 +12,26 @@ from typing import Optional
 from .config import DEFAULT_HOST, DEFAULT_PORT
 
 
+def _format_url_host(host: str) -> str:
+    """Bracket IPv6 literals for HTTP URLs."""
+    return f"[{host}]" if ":" in host and not host.startswith("[") else host
+
+
 def is_port_in_use(port: int, host: str = DEFAULT_HOST) -> bool:
-    """Return True if a TCP listener responds on (host, port)."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.settimeout(0.5)
-        return sock.connect_ex((host, port)) == 0
+    """Return True if a TCP listener responds on (host, port) (IPv4 or IPv6)."""
+    try:
+        with socket.create_connection((host, port), timeout=0.5):
+            return True
+    except OSError:
+        return False
 
 
 def is_easy_hindi_instance(port: int, host: str = DEFAULT_HOST) -> bool:
-    """Verify whether an occupied localhost port belongs to Easy Hindi Typing."""
+    """Verify whether an occupied localhost port belongs to Easy Hindi Typing (bypassing proxies)."""
     try:
-        with urllib.request.urlopen(f"http://{host}:{port}/index.html", timeout=0.8) as resp:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        url_host = _format_url_host(host)
+        with opener.open(f"http://{url_host}:{port}/index.html", timeout=0.8) as resp:
             body = resp.read(2048).decode("utf-8", errors="ignore")
             return "Easy Hindi Typing" in body
     except Exception:

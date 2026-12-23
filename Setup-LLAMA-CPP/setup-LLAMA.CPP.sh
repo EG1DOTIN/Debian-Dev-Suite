@@ -132,7 +132,8 @@ confirm_prompt() {
     local reply
 
     if [ "$AUTO_YES" -eq 1 ]; then
-        return 0
+        # Never let --yes silently override destructive default-"n" prompts (e.g. deleting user models)
+        [ "$default" = "y" ] && return 0 || return 1
     fi
     if [ ! -t 0 ]; then
         [ "$default" = "y" ] && return 0 || return 1
@@ -260,8 +261,13 @@ choose_backend() {
     echo
 
     echo -en "${BOLD}Select an option [1-4, Default: $default_choice]: ${RESET}"
-    read -r backend_choice
-    backend_choice="${backend_choice:-$default_choice}"
+    if [ "$AUTO_YES" -eq 1 ] || [ ! -t 0 ]; then
+        backend_choice="$default_choice"
+        echo "$backend_choice"
+    else
+        read -r backend_choice || backend_choice="$default_choice"
+        backend_choice="${backend_choice:-$default_choice}"
+    fi
 
     case "$backend_choice" in
         1|cuda|CUDA)
@@ -698,14 +704,17 @@ EOF
     ln -sf "$BIN_DIR/run-llama-server" "$USER_LOCAL_BIN/run-llama-server" 2>/dev/null || true
     print_success "Created: $BIN_DIR/run-llama-server (Web UI & REST API)"
 
-    # Suggest PATH addition in ~/.bashrc if not present
+    # Suggest PATH addition in ~/.bashrc if not present (with timestamped backup)
     if ! grep -q "$BIN_DIR" "$TARGET_HOME/.bashrc" 2>/dev/null; then
+        [ -f "$TARGET_HOME/.bashrc" ] && cp -p "$TARGET_HOME/.bashrc" "$TARGET_HOME/.bashrc.bak.$(date +%F_%H%M%S)"
         echo "export PATH=\"\$PATH:$BIN_DIR\"" >> "$TARGET_HOME/.bashrc"
         print_info "Added $BIN_DIR to ~/.bashrc for easy global command execution."
     fi
 
-    if [ "$EUID" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
-        chown -R "$TARGET_USER:$TARGET_USER" "$BIN_DIR" 2>/dev/null || true
+    if [ "$EUID" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
+        local target_group
+        target_group="$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")"
+        chown -R "$TARGET_USER:$target_group" "$BIN_DIR" "$LLAMA_DIR" "$MODELS_DIR" 2>/dev/null || true
     fi
 }
 
@@ -748,10 +757,52 @@ do_install() {
     print_header "llama.cpp Modern Installation (4GB–8GB+ RAM & GPUs)"
 
     detect_hardware
+
+    # Enforce single active llama.cpp variant (modern vs legacy) based on hardware
+    local variant_file="${TARGET_HOME}/.local/share/dev-setups/llama-cpp-variant"
+    local installed_variant=""
+    if [ -f "$variant_file" ]; then
+        installed_variant="$(head -n1 "$variant_file" | tr -d '[:space:]')"
+    elif [ -x "$LLAMA_DIR/build/bin/llama-cli" ] && [ -f "$LLAMA_DIR/build/compile_commands.json" ] \
+         && grep -q -- "-DGGML_AVX=OFF\|-mno-avx" "$LLAMA_DIR/build/compile_commands.json" 2>/dev/null; then
+        installed_variant="legacy"
+    fi
+    if [ "$installed_variant" = "legacy" ] && [ -d "$LLAMA_DIR" ]; then
+        print_error "Setup-LLAMA-CPP-LEGACY is currently installed at $LLAMA_DIR."
+        print_info "Only one llama.cpp variant can be active at a time."
+        print_info "Uninstall the legacy variant first: cd ../Setup-LLAMA-CPP-LEGACY && ./setup-LLAMA.CPP.sh --uninstall"
+        exit 1
+    fi
+
+    # Recommend legacy on older/low-RAM hardware
+    local hw_arch="${ARCH:-$(uname -m)}"
+    local ram_mb="${TOTAL_RAM_MB:-0}"
+    if ([ "$hw_arch" != "x86_64" ] && [ "$hw_arch" != "aarch64" ]) \
+       || [ "$ram_mb" -lt 3500 ] \
+       || ([ -r /proc/cpuinfo ] && [ "$hw_arch" = "x86_64" ] && ! grep -qm1 -E '\bavx\b' /proc/cpuinfo); then
+        print_warning "Hardware check recommends Setup-LLAMA-CPP-LEGACY (older CPU without AVX, non-64-bit, or <3.5 GB RAM)."
+        if ! confirm_prompt "Continue installing the Modern variant on this hardware anyway?" "n"; then
+            print_info "Use: cd ../Setup-LLAMA-CPP-LEGACY && ./setup-LLAMA.CPP.sh --install"
+            exit 0
+        fi
+    fi
+
+    if [ -n "${CLI_BACKEND:-}" ]; then
+        case "${CLI_BACKEND}" in
+            cuda|CUDA|vulkan|VULKAN|openblas|OPENBLAS|blas|cpu|CPU|native) ;;
+            *)
+                print_error "Invalid --backend value '${CLI_BACKEND}'. Valid options: cuda, vulkan, openblas, cpu"
+                exit 1
+                ;;
+        esac
+    fi
+
     choose_backend "${CLI_BACKEND:-}"
     install_dependencies
     sync_llama_repo
     build_llama
+    mkdir -p "$(dirname "$variant_file")"
+    printf 'modern\n' > "$variant_file"
     manage_model "${CLI_MODEL:-}"
     create_launchers
 
@@ -839,6 +890,7 @@ do_uninstall() {
         echo -e "Found llama.cpp repository at: ${BOLD}$LLAMA_DIR${RESET}"
         if confirm_prompt "Remove $LLAMA_DIR?" "y"; then
             rm -rf "$LLAMA_DIR"
+            rm -f "${TARGET_HOME}/.local/share/dev-setups/llama-cpp-variant"
             print_success "Removed $LLAMA_DIR"
             removed_something=true
         else

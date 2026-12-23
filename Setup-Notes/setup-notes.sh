@@ -286,7 +286,8 @@ install_desktop() {
 
     local tmp_dir
     tmp_dir="$(mktemp -d /tmp/joplin-setup.XXXXXX)"
-    trap 'rm -rf "${tmp_dir:-}"' RETURN
+    # Clean up explicitly via local helper rather than a global RETURN trap
+    _cleanup_joplin_tmp() { rm -rf "${tmp_dir:-}"; }
 
     print_info "Querying latest stable release from github.com/laurent22/joplin ..."
     local release_json="$tmp_dir/release.json"

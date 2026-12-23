@@ -3,9 +3,11 @@ Hardened static asset HTTP request handler strictly sandboxed to the app directo
 """
 
 import os
+import posixpath
 import sys
 from http.server import SimpleHTTPRequestHandler
 from typing import Type
+from urllib.parse import unquote
 
 from .config import BLOCKED_FILES, CSP_POLICY
 
@@ -19,13 +21,28 @@ class LocalhostRequestHandler(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=self.web_directory, **kwargs)
 
     def _is_forbidden_path(self) -> bool:
-        """Block dotfiles, Python caches/sources, desktop entries, and symlink escapes."""
-        req_path = self.path.split("?", 1)[0].split("#", 1)[0]
-        parts = [p for p in req_path.split("/") if p]
+        """Block dotfiles, Python caches/sources, desktop entries, encoded bypasses, and symlink escapes."""
+        raw_path = self.path.split("?", 1)[0].split("#", 1)[0]
+        decoded_once = unquote(raw_path)
+        decoded_twice = unquote(decoded_once)
+        # Reject null bytes and double-encoded path tricks
+        if "\x00" in decoded_once or "\x00" in decoded_twice or decoded_twice != decoded_once:
+            return True
+        if "\\" in decoded_once:
+            return True
+        normalized = posixpath.normpath(decoded_once)
+        parts = [p for p in decoded_once.split("/") if p]
+        norm_parts = [p for p in normalized.split("/") if p]
+        all_parts = set(parts) | set(norm_parts)
         if any(
-            p.startswith(".") or p == "__pycache__" or p == "src" or p.endswith(".pyc") or p.endswith(".py")
-            for p in parts
+            p.startswith(".")
+            or p == "__pycache__"
+            or p == "src"
+            or p.lower().endswith((".pyc", ".py", ".sh", ".desktop"))
+            for p in all_parts
         ):
+            return True
+        if norm_parts and norm_parts[-1] in BLOCKED_FILES:
             return True
         if parts and parts[-1] in BLOCKED_FILES:
             return True

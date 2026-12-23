@@ -30,7 +30,7 @@ class BatteryMonitorDaemon:
         'low-cooldown', 'critical-alert', 'critical-cooldown'.
         """
         self.config = ConfigManager.load()
-        snap = status or BatteryReader.read()
+        snap = status or BatteryReader.read(include_tlp=False)
         ts = time.monotonic() if now is None else now
 
         if not snap.has_battery or snap.capacity is None:

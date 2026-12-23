@@ -43,6 +43,7 @@ PURGE=false
 DRY_RUN=false
 LOCAL_PACKAGE=""
 LOCAL_CHECKSUM=""
+EXTPACK_PACKAGE_PATH=""
 TEMP_DIR=""
 
 # Color output helpers
@@ -436,14 +437,14 @@ EOF
         exit 0
     fi
 
-    # Optionally download and verify Extension Pack if explicitly requested
+    # Optionally download, verify, and install Extension Pack if explicitly requested
     if [[ "${INCLUDE_EXTPACK}" = true ]]; then
         log_warn "Extension pack requested (--with-extpack)."
         local extpack_filename
-        extpack_filename="$(grep -E "Oracle_.*VirtualBox_Extension_Pack-${VBOX_VERSION}.*\.vbox-extpack" "${checksum_file}" | awk '{print $2}' | tr -d '*' | head -n 1 || true)"
+        extpack_filename="$(awk -v ver="${VBOX_VERSION}" '$2 ~ "VirtualBox_Extension_Pack-" ver ".*\\.vbox-extpack$" {gsub(/^\*/, "", $2); print $2; exit}' "${checksum_file}" || true)"
         if [[ -n "${extpack_filename}" ]]; then
             local extpack_sha256
-            extpack_sha256="$(grep -E "[* ]${extpack_filename}$" "${checksum_file}" | awk '{print $1}')"
+            extpack_sha256="$(awk -v fname="${extpack_filename}" '{f=$2; sub(/^\*/, "", f); if (f == fname) {print $1; exit}}' "${checksum_file}")"
             local extpack_url="${DOWNLOAD_BASE_URL}/${VBOX_VERSION}/${extpack_filename}"
             local local_extpack="${TEMP_DIR}/${extpack_filename}"
 
@@ -457,6 +458,7 @@ EOF
                 exit 1
             fi
             log_success "Extension pack SHA256 checksum verified."
+            EXTPACK_PACKAGE_PATH="${local_extpack}"
         fi
     else
         log_security "Attack Surface Minimization: Excluding Oracle Extension Pack."
@@ -558,12 +560,26 @@ execute_installation() {
         if [[ -d "${kern_headers_dir}" && ( ! -e "/lib/modules/$(uname -r)/build" || -L "/lib/modules/$(uname -r)/build" && ! -e "/lib/modules/$(uname -r)/build" ) ]]; then
             ln -sfn "${kern_headers_dir}" "/lib/modules/$(uname -r)/build" 2>/dev/null || true
         fi
-        KERN_DIR="/usr/lib/modules/$(uname -r)/build" /usr/lib/virtualbox/vboxdrv.sh setup || true
+        KERN_DIR="/lib/modules/$(uname -r)/build" /usr/lib/virtualbox/vboxdrv.sh setup || true
         if [[ ! -e /sbin/vboxconfig || ( -L /sbin/vboxconfig && ! -e /sbin/vboxconfig ) ]]; then
             ln -sf /usr/lib/virtualbox/vboxdrv.sh /sbin/vboxconfig 2>/dev/null || true
         fi
     elif command -v /sbin/vboxconfig &>/dev/null; then
         /sbin/vboxconfig || true
+    fi
+
+    # Install verified Extension Pack if explicitly requested via --with-extpack
+    if [[ "${INCLUDE_EXTPACK}" = true && -n "${EXTPACK_PACKAGE_PATH}" && -f "${EXTPACK_PACKAGE_PATH}" ]]; then
+        log_info "Installing verified VirtualBox Extension Pack..."
+        if command -v VBoxManage &>/dev/null; then
+            if VBoxManage extpack install --replace "${EXTPACK_PACKAGE_PATH}"; then
+                log_success "VirtualBox Extension Pack installed successfully."
+            else
+                log_warn "Extension Pack installation failed or was declined."
+            fi
+        else
+            log_warn "VBoxManage not found; skipping Extension Pack install."
+        fi
     fi
 
     # Ensure /usr/bin symlinks point to /usr/bin/VBox wrapper
@@ -679,10 +695,14 @@ EOF
         for bin in "${suid_binaries[@]}"; do
             local bin_path="${vbox_lib_dir}/${bin}"
             if [[ -f "${bin_path}" ]]; then
-                chown root:vboxusers "${bin_path}"
-                # If binary had SUID bit, restrict permissions to root and vboxusers group only
-                chmod 4750 "${bin_path}"
-                log_info "  Harded SUID binary: ${bin} (mode 4750, root:vboxusers)"
+                if [[ -u "${bin_path}" ]]; then
+                    chown root:vboxusers "${bin_path}"
+                    # Restrict already-SUID binaries strictly to root and vboxusers group (never add SUID where absent)
+                    chmod 4750 "${bin_path}"
+                    log_info "  Hardened SUID binary: ${bin} (mode 4750, root:vboxusers)"
+                else
+                    log_info "  Skipped non-SUID binary: ${bin} (leaving permissions untouched)"
+                fi
             fi
         done
     fi
@@ -813,36 +833,40 @@ uninstall_all_components() {
         log_info "[DRY-RUN] Simulating complete uninstallation process."
     fi
 
-    # 1. Stop any running VirtualBox processes
+    # 1. Stop any running VirtualBox processes (exact process name match — never pkill -f)
     log_info "Stopping any active VirtualBox and VM processes..."
     local vbox_procs=("VirtualBox" "VirtualBoxVM" "VBoxSVC" "VBoxHeadless" "vboxwebsrv" "VBoxNetDHCP" "VBoxNetNAT")
     for proc in "${vbox_procs[@]}"; do
-        if pgrep -f "${proc}" &>/dev/null; then
+        if pgrep -x "${proc}" &>/dev/null; then
             if [[ "${DRY_RUN}" = true ]]; then
                 log_info "[DRY-RUN] Would terminate running process: ${proc}"
             else
                 log_warn "Terminating running process: ${proc}..."
-                pkill -TERM -f "${proc}" 2>/dev/null || true
+                pkill -TERM -x "${proc}" 2>/dev/null || true
                 sleep 1
-                pkill -KILL -f "${proc}" 2>/dev/null || true
+                pkill -KILL -x "${proc}" 2>/dev/null || true
             fi
         fi
     done
     log_success "Active VirtualBox processes terminated."
 
-    # 2. Stop, disable, and unmask VirtualBox system services
-    log_info "Stopping, disabling, and unmasking systemd services..."
+    # 2. Stop, disable, and unmask VirtualBox services (dual-init: systemd + SysVinit)
+    log_info "Stopping, disabling, and unmasking VirtualBox services..."
     local services=("vboxweb-service" "vboxballoonctrl-service" "vboxautostart-service" "vboxdrv")
     for svc in "${services[@]}"; do
         if [[ "${DRY_RUN}" = true ]]; then
             log_info "[DRY-RUN] Would unmask, stop, and disable service: ${svc}"
-        else
+        elif command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
             if systemctl list-unit-files 2>/dev/null | grep -q "${svc}"; then
                 systemctl stop "${svc}" 2>/dev/null || true
                 systemctl disable "${svc}" 2>/dev/null || true
                 systemctl unmask "${svc}" 2>/dev/null || true
-                log_info "  Processed service: ${svc}"
+                log_info "  Processed systemd service: ${svc}"
             fi
+        elif [[ -x "/etc/init.d/${svc}" ]]; then
+            service "${svc}" stop 2>/dev/null || true
+            command -v update-rc.d >/dev/null 2>&1 && update-rc.d "${svc}" disable 2>/dev/null || true
+            log_info "  Processed SysVinit service: ${svc}"
         fi
     done
     log_success "System services stopped and unmasked."
@@ -992,13 +1016,25 @@ uninstall_all_components() {
         if [[ "${DRY_RUN}" = true ]]; then
             log_warn "[DRY-RUN] PURGE: Would permanently delete user VM directories and configuration (~/.config/VirtualBox, ~/VirtualBox VMs)."
         else
-            log_warn "PURGE option active: Deleting user VirtualBox configuration and VM directories..."
-            if [[ -n "${user_home}" && -d "${user_home}" ]]; then
-                rm -rf "${user_home}/.config/VirtualBox"
-                rm -rf "${user_home}/VirtualBox VMs"
-                log_success "Removed ${user_home}/.config/VirtualBox and ${user_home}/VirtualBox VMs."
+            local do_purge=false
+            if [[ -t 0 ]]; then
+                local purge_reply=""
+                read -r -p "Permanently DELETE all VMs in ~/VirtualBox VMs and ~/.config/VirtualBox? [y/N]: " purge_reply || purge_reply="n"
+                [[ "${purge_reply}" =~ ^[Yy]$ ]] && do_purge=true
+            else
+                log_warn "Non-interactive session detected: skipping destructive VM purge (run interactively to confirm deletion)."
             fi
-            rm -rf /tmp/.vbox-*-ipc
+            if [[ "${do_purge}" = true ]]; then
+                log_warn "PURGE option active: Deleting user VirtualBox configuration and VM directories..."
+                if [[ -n "${user_home}" && -d "${user_home}" ]]; then
+                    rm -rf "${user_home}/.config/VirtualBox"
+                    rm -rf "${user_home}/VirtualBox VMs"
+                    log_success "Removed ${user_home}/.config/VirtualBox and ${user_home}/VirtualBox VMs."
+                fi
+                rm -rf "/tmp/.vbox-${TARGET_USER}-ipc"
+            else
+                log_info "Preserved ~/VirtualBox VMs and ~/.config/VirtualBox."
+            fi
         fi
     else
         log_info "User VM disks and configurations were preserved in ~/VirtualBox VMs and ~/.config/VirtualBox."

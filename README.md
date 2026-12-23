@@ -1,6 +1,6 @@
-# Debian Dev Suite [![Version](https://img.shields.io/badge/version-v1.3.1-0284c7.svg?style=flat-square)](VERSION) [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg?style=flat-square)](LICENSE) [![Telemetry: 0](https://img.shields.io/badge/telemetry-0%20(zero)-emerald.svg?style=flat-square)](#) [![Platform](https://img.shields.io/badge/platform-Debian%20%7C%20MX%20Linux%20%7C%20antiX-crimson.svg?style=flat-square)](#)
+# Debian Dev Suite [![Version](https://img.shields.io/badge/version-v1.4.0-0284c7.svg?style=flat-square)](VERSION) [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg?style=flat-square)](LICENSE) [![Telemetry: 0](https://img.shields.io/badge/telemetry-0%20(zero)-emerald.svg?style=flat-square)](#) [![Platform](https://img.shields.io/badge/platform-Debian%20%7C%20MX%20Linux%20%7C%20antiX-crimson.svg?style=flat-square)](#)
 
-> **Current Release:** `v1.3.1` • Single Source of Truth: [`VERSION`](VERSION) • [v1.3.1 Release Summary](docs/release-v1.3.1-summary.md) • [v1.3.0 Release Summary](docs/release-v1.3.0-summary.md) • [v1.2.0 Release Summary](docs/release-v1.2.0-summary.md) • [v1.1.0 Fixes](docs/bug-fixes-and-enhanecments.md)
+> **Current Release:** `v1.4.0` • Single Source of Truth: [`VERSION`](VERSION) • [v1.4.0 Release Summary](docs/release-v1.4.0-summary.md) • [v1.3.1 Release Summary](docs/release-v1.3.1-summary.md) • [v1.3.0 Release Summary](docs/release-v1.3.0-summary.md) • [v1.2.0 Release Summary](docs/release-v1.2.0-summary.md) • [v1.1.0 Fixes](docs/bug-fixes-and-enhanecments.md)
 
 A modular, **ultra-lightweight, 100% open-source, secure**, and **privacy-focused (0 telemetry)** developer environment toolkit for **Debian, MX Linux, antiX, Ubuntu, Linux Mint, Devuan**, and all Debian-derived distributions.
 
@@ -14,7 +14,7 @@ Designed to turn any machine—from ultra-resource-constrained legacy hardware (
 
 ## 1-Click Visual Control Center & System Doctor
 
-### 🖥️ Master GUI Manager (`Debian Dev Suite Manager (v1.3.1)`)
+### 🖥️ Master GUI Manager (`Debian Dev Suite Manager (v1.4.0)`)
 Launch the modern graphical control center to visually inspect all components, trigger 1-click installations or clean uninstalls, watch live shell commands stream in an embedded terminal, and inspect individual module diagnostics:
 
 ![Debian Dev Suite Master GUI Manager](Setup-GUI-Manager/gui-manager-preview.png)
@@ -76,7 +76,7 @@ chmod +x doctor.sh
 - [Quick Start Command Reference](#quick-start-command-reference)
 - [Distribution Compatibility](#distribution-compatibility)
 - [Design Principles](#design-principles)
-- [Third-Party Components, Credits & Acknowledgments](#third-party-components-credits--acknowledgments)
+- [Third-Party Components, Credits & Acknowledgments](#third-party-components-credits--acknowledgments) ([`Third-Party.md`](Third-Party.md))
 - [License & Intellectual Property](#license--intellectual-property)
 
 ---
@@ -133,7 +133,7 @@ Every tool in this repository is strictly audited against our four non-negotiabl
 
 ```text
 Debian-Dev-Suite/
-├── VERSION                                  # Single source of truth version definition (v1.3.1)
+├── VERSION                                  # Single source of truth version definition (v1.4.0)
 ├── manager.sh                               # 1-Click root launcher for Master GUI Manager
 ├── doctor.sh                                # 1-Click root launcher for system & suite diagnostics
 ├── README.md                                # Master repository documentation & audit table
@@ -890,10 +890,10 @@ All third-party tools, compilers, runtimes, daemons, and fonts remain the intell
 ## License & Intellectual Property
 
 ### Suite Automation & Configurations
-All original shell scripts, installer orchestration, health checks (`doctor.sh`), diagnostic routines, configuration templates, and documentation authored in this repository are licensed under the **[MIT License](https://opensource.org/licenses/MIT)**.
+All original shell scripts, installer orchestration, health checks (`doctor.sh`), diagnostic routines, configuration templates, and documentation authored in this repository are licensed under the **[MIT License](LICENSE)** ([opensource.org/licenses/MIT](https://opensource.org/licenses/MIT)).
 
 ### Third-Party Component Licenses & Ownership
-All third-party tools, software packages, runtimes, libraries, fonts, and container images installed or configured by this suite remain the intellectual property and copyright of their respective authors and projects, distributed under their own respective open-source licenses (including MIT, Apache 2.0, GPL-2.0, GPL-3.0, LGPL-2.1, LGPL-3.0, EUPL-1.2, ISC, SSPL, and OFL-1.1).
+See **[`Third-Party.md`](Third-Party.md)** for the full inventory of upstream licenses, authors, official project URLs, and trademark acknowledgments. All third-party tools, software packages, runtimes, libraries, fonts, and container images installed or configured by this suite remain the intellectual property and copyright of their respective authors and projects, distributed under their own respective open-source licenses (including MIT, Apache 2.0, BSD-3-Clause, GPL-2.0, GPL-3.0, LGPL-2.1, LGPL-3.0, EUPL-1.2, ISC, SSPL, and OFL-1.1).
 
 **Debian Dev Suite claims no ownership or authorship over any third-party components.** Users are responsible for complying with each individual software component's license terms when utilizing them.
 

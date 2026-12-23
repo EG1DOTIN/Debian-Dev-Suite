@@ -38,8 +38,30 @@ SYSTEMD_USER_DIR="${TARGET_HOME}/.config/systemd/user"
 SYSTEMD_UNIT="${SYSTEMD_USER_DIR}/battery-monitor.service"
 CONFIG_DIR="${TARGET_HOME}/.config/battery-monitor"
 
-PID_FILE="/tmp/battery_monitor_${TARGET_UID}.pid"
-LOG_FILE="/tmp/battery_monitor_${TARGET_UID}.log"
+_init_state_dir() {
+    local base_dir=""
+    if [ "${EUID:-$(id -u)}" -eq "$TARGET_UID" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] \
+       && [ -d "${XDG_RUNTIME_DIR}" ] && [ ! -L "${XDG_RUNTIME_DIR}" ]; then
+        local rt_uid rt_mode
+        rt_uid="$(stat -c '%u' "${XDG_RUNTIME_DIR}" 2>/dev/null || echo "")"
+        rt_mode="$(stat -c '%a' "${XDG_RUNTIME_DIR}" 2>/dev/null || echo "")"
+        if [ "$rt_uid" = "$TARGET_UID" ] && [ "$rt_mode" = "700" ]; then
+            base_dir="${XDG_RUNTIME_DIR}/battery-monitor"
+        fi
+    fi
+    if [ -z "$base_dir" ]; then
+        base_dir="${TARGET_HOME}/.local/state/battery-monitor"
+    fi
+    mkdir -p "$base_dir"
+    chmod 700 "$base_dir" 2>/dev/null || true
+    if [ "${EUID:-$(id -u)}" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
+        chown "${TARGET_USER}:${TARGET_GROUP}" "$base_dir" 2>/dev/null || true
+    fi
+    printf '%s' "$base_dir"
+}
+STATE_DIR="$(_init_state_dir)"
+PID_FILE="${STATE_DIR}/daemon.pid"
+LOG_FILE="${STATE_DIR}/daemon.log"
 
 BOLD=$'\033[1m'
 GREEN=$'\033[0;32m'
@@ -113,15 +135,26 @@ ${BOLD}Examples:${RESET}
 EOF
 }
 
+_is_monitor_pid() {
+    local pid="$1"
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 1
+    local cmdline=""
+    [ -r "/proc/${pid}/cmdline" ] && cmdline="$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)"
+    case "$cmdline" in
+        *Setup-Battery-Monitor/main.py*--daemon*|*battery-monitor*--daemon*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 is_daemon_running() {
     if [ -f "$PID_FILE" ]; then
         local pid
         pid=$(cat "$PID_FILE" 2>/dev/null || true)
-        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        if _is_monitor_pid "$pid"; then
             return 0
         fi
     fi
-    if pgrep -f "^([^ ]*/)?python3 .*Setup-Battery-Monitor/main\.py.*--daemon|^([^ ]*/)?python3 .*battery-monitor --daemon" >/dev/null 2>&1; then
+    if pgrep -f "^([^ ]*/)?python3(\.[0-9]+)? .*(Setup-Battery-Monitor/main\.py|battery-monitor) .*--daemon" >/dev/null 2>&1; then
         return 0
     fi
     return 1
@@ -150,7 +183,7 @@ EOF
     chmod 644 "$AUTOSTART_FILE"
 
     if [ -f "$ANTIX_STARTUP" ]; then
-        sed -i '/battery-monitor/d' "$ANTIX_STARTUP" 2>/dev/null || true
+        sed -i '/\.local\/bin\/battery-monitor\|Setup-Battery-Monitor\/main\.py/d' "$ANTIX_STARTUP" 2>/dev/null || true
         if [ "$hidden_flag" = "false" ]; then
             echo "\"${USER_BIN}\" --daemon &" >> "$ANTIX_STARTUP"
         fi
@@ -164,7 +197,7 @@ After=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/env python3 ${APP_PY} --daemon
+ExecStart=/usr/bin/env python3 "${APP_PY}" --daemon
 PassEnvironment=DISPLAY WAYLAND_DISPLAY XAUTHORITY PULSE_SERVER XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
 Restart=on-failure
 RestartSec=10
@@ -238,12 +271,12 @@ stop_daemon() {
     if [ -f "$PID_FILE" ]; then
         local pid
         pid=$(cat "$PID_FILE" 2>/dev/null || true)
-        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        if _is_monitor_pid "$pid"; then
             kill "$pid" 2>/dev/null || true
         fi
         rm -f "$PID_FILE"
     fi
-    pkill -f "^([^ ]*/)?python3 .*Setup-Battery-Monitor/main\.py.*--daemon|^([^ ]*/)?python3 .*battery-monitor --daemon" >/dev/null 2>&1 || true
+    pkill -f "^([^ ]*/)?python3(\.[0-9]+)? .*(Setup-Battery-Monitor/main\.py|battery-monitor) .*--daemon" >/dev/null 2>&1 || true
     log_info "Battery Monitor" "Stopped"
 }
 

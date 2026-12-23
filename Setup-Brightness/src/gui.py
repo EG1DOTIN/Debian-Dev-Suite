@@ -2,17 +2,22 @@
 PySide6 (Qt6 LGPLv3) desktop GUI and system tray controller for Setup-Brightness.
 """
 
+import fcntl
 import os
 import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Optional
 
 from .config import (
+    CONFIG_DIR,
     CONFIG_FILE,
+    MAX_GAMMA,
     MAX_HW_BACKLIGHT,
     MAX_SOFTWARE_BRIGHTNESS,
+    MIN_GAMMA,
     MIN_HW_BACKLIGHT,
     MIN_SOFTWARE_BRIGHTNESS,
     PRESETS,
@@ -167,6 +172,48 @@ def _set_slider_silently(slider, label, value: int, text: str) -> None:
     slider.blockSignals(False)
 
 
+def _acquire_single_instance_lock(lock_path: Optional[Path] = None):
+    """Acquire an exclusive non-blocking flock so only one GUI/tray icon runs at a time."""
+    path = lock_path or (Path(CONFIG_DIR) / "gui.lock")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(path), os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return False
+    try:
+        os.ftruncate(fd, 0)
+        os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+    except OSError:
+        pass
+    return fd
+
+
+def _signal_existing_instance(lock_path: Path, cmdline_markers: tuple[str, ...]) -> bool:
+    """Send SIGUSR1 to the already-running PID stored in lock_path if cmdline matches."""
+    try:
+        pid = int(lock_path.read_text(encoding="ascii").strip().splitlines()[0])
+    except (OSError, ValueError, IndexError):
+        return False
+    if pid <= 0 or pid == os.getpid():
+        return False
+    try:
+        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", errors="ignore")
+    except OSError:
+        return False
+    if not any(marker in cmdline for marker in cmdline_markers):
+        return False
+    try:
+        os.kill(pid, signal.SIGUSR1)
+        return True
+    except OSError:
+        return False
+
+
 def launch_gui() -> None:
     """Initialize PySide6 QApplication, display sliders, and system tray controller."""
     module_dir = Path(__file__).resolve().parent.parent
@@ -209,6 +256,19 @@ def launch_gui() -> None:
     app.setApplicationName("Brightness & Color Controller")
     app.setQuitOnLastWindowClosed(False)
     app.setStyleSheet(DARK_STYLE)
+
+    # Single-instance guard (zero extra deps: flock + POSIX SIGUSR1 — works without QtNetwork)
+    lock_path = Path(CONFIG_DIR) / "gui.lock"
+    lock_fd = _acquire_single_instance_lock(lock_path)
+    if lock_fd is False:
+        woke = _signal_existing_instance(
+            lock_path, ("Setup-Brightness", "brightness-controller", "brightness-control")
+        )
+        if woke:
+            print("[ℹ] Brightness & Color Controller is already running — raising existing window.")
+        else:
+            print("[ℹ] Brightness & Color Controller is already running.")
+        sys.exit(0)
 
     class BrightnessMainWindow(QMainWindow):
         """Main window hosting per-monitor sliders, presets, and system tray icon."""
@@ -276,16 +336,57 @@ def launch_gui() -> None:
                 banner_layout.addWidget(fix_btn)
                 main_layout.addWidget(self.perm_banner)
 
-            preset_group = QGroupBox("⚡ Quick Presets")
-            preset_layout = QHBoxLayout(preset_group)
+            self.preset_buttons: Dict[str, QPushButton] = {}
+            preset_group = QGroupBox("⚡ Quick Presets (Customizable Defaults)")
+            preset_outer = QVBoxLayout(preset_group)
+            preset_outer.setSpacing(6)
+            preset_layout = QHBoxLayout()
             preset_layout.setSpacing(8)
-            for key, preset in PRESETS.items():
+            effective_presets = ProfileManager.get_effective_presets()
+            for key, preset in effective_presets.items():
                 btn = QPushButton(preset["name"])
                 btn.setProperty("class", "preset-btn")
                 btn.setToolTip(preset["desc"])
                 btn.clicked.connect(lambda checked=False, k=key: self.apply_preset(k))
                 preset_layout.addWidget(btn)
+                self.preset_buttons[key] = btn
+            preset_outer.addLayout(preset_layout)
+
+            # Separate Custom Profile Slots (Profile 1 & Profile 2) + Preset Default Controls
+            profile_row = QHBoxLayout()
+            profile_row.setSpacing(6)
+            self.load_p1_btn = QPushButton("▶ Profile 1")
+            self.load_p1_btn.setToolTip("Apply saved Custom Profile 1")
+            self.load_p1_btn.clicked.connect(lambda: self.load_custom_profile("1"))
+            save_p1_btn = QPushButton("Save P1")
+            save_p1_btn.setToolTip("Save current sliders into Custom Profile 1")
+            save_p1_btn.clicked.connect(lambda: self.save_custom_profile("1"))
+
+            self.load_p2_btn = QPushButton("▶ Profile 2")
+            self.load_p2_btn.setToolTip("Apply saved Custom Profile 2")
+            self.load_p2_btn.clicked.connect(lambda: self.load_custom_profile("2"))
+            save_p2_btn = QPushButton("Save P2")
+            save_p2_btn.setToolTip("Save current sliders into Custom Profile 2")
+            save_p2_btn.clicked.connect(lambda: self.save_custom_profile("2"))
+
+            save_preset_btn = QPushButton("⚙ Set Preset Default")
+            save_preset_btn.setToolTip("Save current slider values as the default for Daylight, Office, Evening, Night, or Ultra-Dim")
+            save_preset_btn.clicked.connect(self.save_as_preset_default)
+
+            reset_presets_btn = QPushButton("↺ Reset Presets")
+            reset_presets_btn.setToolTip("Restore all preset defaults to factory values")
+            reset_presets_btn.clicked.connect(self.reset_preset_defaults)
+
+            profile_row.addWidget(self.load_p1_btn)
+            profile_row.addWidget(save_p1_btn)
+            profile_row.addWidget(self.load_p2_btn)
+            profile_row.addWidget(save_p2_btn)
+            profile_row.addStretch()
+            profile_row.addWidget(save_preset_btn)
+            profile_row.addWidget(reset_presets_btn)
+            preset_outer.addLayout(profile_row)
             main_layout.addWidget(preset_group)
+            self._refresh_custom_profile_buttons()
 
             self.tabs = QTabWidget()
             if not self.displays:
@@ -450,12 +551,14 @@ def launch_gui() -> None:
                 QMessageBox.warning(self, "Error", "Invalid current username detected.")
                 return
             priv_script = (
-                'chmod 0666 /sys/class/backlight/*/brightness 2>/dev/null || true; '
-                'chmod 0666 /sys/class/leds/*kbd_backlight*/brightness 2>/dev/null || true; '
-                'BCTL=$(command -v brightnessctl || true); [ -n "$BCTL" ] && chmod u+s "$BCTL" 2>/dev/null || true; '
+                'chgrp video /sys/class/backlight/*/brightness 2>/dev/null || true; '
+                'chmod 0664 /sys/class/backlight/*/brightness 2>/dev/null || true; '
+                'chgrp video /sys/class/leds/*kbd_backlight*/brightness 2>/dev/null || true; '
+                'chmod 0664 /sys/class/leds/*kbd_backlight*/brightness 2>/dev/null || true; '
+                'BCTL=$(command -v brightnessctl || true); [ -n "$BCTL" ] && [ -u "$BCTL" ] && chmod u-s "$BCTL" 2>/dev/null || true; '
                 'mkdir -p /etc/udev/rules.d; '
-                'printf \'ACTION=="add|change", SUBSYSTEM=="backlight", RUN+="/bin/chmod 0666 /sys/class/backlight/%k/brightness"\\n\' > /etc/udev/rules.d/90-backlight.rules; '
-                'printf \'ACTION=="add|change", SUBSYSTEM=="leds", KERNEL=="*kbd_backlight*", RUN+="/bin/chmod 0666 /sys/class/leds/%k/brightness"\\n\' >> /etc/udev/rules.d/90-backlight.rules; '
+                'printf \'ACTION=="add|change", SUBSYSTEM=="backlight", RUN+="/bin/chgrp video /sys/class/backlight/%%k/brightness", RUN+="/bin/chmod 0664 /sys/class/backlight/%%k/brightness"\\n\' > /etc/udev/rules.d/90-backlight.rules; '
+                'printf \'ACTION=="add|change", SUBSYSTEM=="leds", KERNEL=="*kbd_backlight*", RUN+="/bin/chgrp video /sys/class/leds/%%k/brightness", RUN+="/bin/chmod 0664 /sys/class/leds/%%k/brightness"\\n\' >> /etc/udev/rules.d/90-backlight.rules; '
                 'udevadm control --reload-rules 2>/dev/null || true; '
                 'udevadm trigger --subsystem-match=backlight 2>/dev/null || true; '
                 'usermod -a -G video "$1" 2>/dev/null || true'
@@ -563,11 +666,125 @@ def launch_gui() -> None:
                     if w[slider_key] != self.sender():
                         _set_slider_silently(w[slider_key], w[label_key], val, f"{gamma_val:.2f}")
 
-        def apply_preset(self, preset_key: str) -> None:
-            """Apply one of the named presets (day, office, evening, night, ultradim)."""
-            if preset_key not in PRESETS:
+        def _collect_current_profile(self) -> Dict:
+            """Snapshot current link mode, hardware backlight, and per-display sliders."""
+            profile: Dict = {"link_displays": self.link_checkbox.isChecked(), "displays": {}}
+            if self.hw_devices:
+                first_name = self.displays[0]["name"] if self.displays else ""
+                if first_name in self.display_widgets and "hw_slider" in self.display_widgets[first_name]:
+                    profile["hw_backlight"] = self.display_widgets[first_name]["hw_slider"].value()
+                else:
+                    profile["hw_backlight"] = self.hw_devices[0]["percent"]
+
+            for disp in self.displays:
+                profile["displays"][disp["name"]] = {
+                    "brightness": disp["brightness"],
+                    "warmth": disp.get("warmth", 0),
+                    "gamma": list(disp["gamma"]),
+                }
+            return profile
+
+        def _refresh_preset_tooltips(self) -> None:
+            effective = ProfileManager.get_effective_presets()
+            for key, btn in getattr(self, "preset_buttons", {}).items():
+                if key in effective:
+                    btn.setToolTip(effective[key]["desc"])
+
+        def _refresh_custom_profile_buttons(self) -> None:
+            for slot, btn in (("1", self.load_p1_btn), ("2", self.load_p2_btn)):
+                data = ProfileManager.get_saved_slot(slot)
+                if data:
+                    label = data.get("label") or f"Profile {slot}"
+                    hw_str = f" | HW {data['hw_backlight']}%" if "hw_backlight" in data else ""
+                    btn.setText(f"▶ {label}")
+                    btn.setToolTip(f"Apply saved {label}{hw_str}")
+                    btn.setEnabled(True)
+                else:
+                    btn.setText(f"▶ Profile {slot} (empty)")
+                    btn.setToolTip(f"No settings saved yet — click 'Save P{slot}' first")
+                    btn.setEnabled(False)
+
+        def save_custom_profile(self, slot: str) -> None:
+            """Save current slider state into independent Custom Profile slot 1 or 2."""
+            data = self._collect_current_profile()
+            if ProfileManager.save_slot(slot, data, label=f"Profile {slot}"):
+                self._refresh_custom_profile_buttons()
+                QMessageBox.information(
+                    self,
+                    f"Profile {slot} Saved",
+                    f"Saved current brightness, warmth, and gamma settings to Custom Profile {slot}.",
+                    QMessageBox.StandardButton.Ok,
+                )
+            else:
+                QMessageBox.warning(self, "Save Error", f"Failed to save Custom Profile {slot}.")
+
+        def load_custom_profile(self, slot: str) -> None:
+            """Load and apply independent Custom Profile slot 1 or 2."""
+            data = ProfileManager.get_saved_slot(slot)
+            if not data:
+                QMessageBox.information(
+                    self,
+                    f"Profile {slot} Empty",
+                    f"Custom Profile {slot} has no saved settings yet. Adjust sliders and click 'Save P{slot}'.",
+                )
                 return
-            preset = PRESETS[preset_key]
+            self.apply_saved_dict(data)
+
+        def save_as_preset_default(self) -> None:
+            """Save current slider values as the new default for one of the built-in presets."""
+            from PySide6.QtWidgets import QInputDialog
+
+            keys = list(PRESETS.keys())
+            labels = [f"{PRESETS[k]['name']} ({k})" for k in keys]
+            choice, ok = QInputDialog.getItem(
+                self,
+                "Save Preset Default",
+                "Update default values for which preset using the current slider levels?",
+                labels,
+                0,
+                False,
+            )
+            if not ok or not choice:
+                return
+            idx = labels.index(choice)
+            preset_key = keys[idx]
+            cur = self._collect_current_profile()
+            hw_pct = int(cur.get("hw_backlight", self.hw_devices[0]["percent"] if self.hw_devices else 100))
+            if self.displays:
+                primary = self.displays[0]
+                sw_pct = int(round(primary["brightness"] * 100))
+                warmth = int(primary.get("warmth", 0))
+            else:
+                sw_pct = PRESETS[preset_key]["software_pct"]
+                warmth = PRESETS[preset_key]["warmth"]
+
+            if ProfileManager.save_preset_override(preset_key, sw_pct, hw_pct, warmth):
+                self._refresh_preset_tooltips()
+                QMessageBox.information(
+                    self,
+                    "Preset Updated",
+                    f"Updated default values for {PRESETS[preset_key]['name']}:\n"
+                    f"Software: {sw_pct}% | HW Backlight: {hw_pct}% | Warmth: {warmth}%",
+                )
+            else:
+                QMessageBox.warning(self, "Save Error", "Failed to save preset default.")
+
+        def reset_preset_defaults(self) -> None:
+            """Restore all preset defaults (Daylight, Office, Evening, Night, Ultra-Dim) to factory values."""
+            if ProfileManager.reset_preset_overrides():
+                self._refresh_preset_tooltips()
+                QMessageBox.information(
+                    self,
+                    "Presets Reset",
+                    "All preset defaults have been restored to factory values.",
+                )
+
+        def apply_preset(self, preset_key: str) -> None:
+            """Apply one of the named presets (uses user-customized defaults if saved)."""
+            effective = ProfileManager.get_effective_presets()
+            if preset_key not in effective:
+                return
+            preset = effective[preset_key]
             soft_pct = preset["software_pct"]
             hw_pct = preset["hw_pct"]
             warmth = preset["warmth"]
@@ -593,22 +810,8 @@ def launch_gui() -> None:
 
         def save_current_profile(self) -> None:
             """Persist current sliders to config.json for login autostart restore."""
-            profile: Dict = {"link_displays": self.link_checkbox.isChecked(), "displays": {}}
-            if self.hw_devices:
-                first_name = self.displays[0]["name"] if self.displays else ""
-                if first_name in self.display_widgets and "hw_slider" in self.display_widgets[first_name]:
-                    profile["hw_backlight"] = self.display_widgets[first_name]["hw_slider"].value()
-                else:
-                    profile["hw_backlight"] = 100
-
-            for disp in self.displays:
-                profile["displays"][disp["name"]] = {
-                    "brightness": disp["brightness"],
-                    "warmth": disp.get("warmth", 0),
-                    "gamma": disp["gamma"],
-                }
-
-            if ProfileManager.save_profile(profile):
+            profile = self._collect_current_profile()
+            if ProfileManager.save_default_profile(profile):
                 QMessageBox.information(
                     self,
                     "Profile Saved",
@@ -632,11 +835,28 @@ def launch_gui() -> None:
 
             disp_map = data.get("displays", {})
             for disp in self.displays:
-                if disp["name"] in disp_map:
+                if disp["name"] in disp_map and isinstance(disp_map[disp["name"]], dict):
                     cfg = disp_map[disp["name"]]
-                    bright = cfg.get("brightness", 1.0)
-                    warmth = cfg.get("warmth", 0)
-                    gamma = cfg.get("gamma", [1.0, 1.0, 1.0])
+                    try:
+                        bright = max(MIN_SOFTWARE_BRIGHTNESS, min(MAX_SOFTWARE_BRIGHTNESS, float(cfg.get("brightness", 1.0))))
+                    except (TypeError, ValueError):
+                        bright = 1.0
+                    try:
+                        warmth = max(0, min(100, int(cfg.get("warmth", 0))))
+                    except (TypeError, ValueError):
+                        warmth = 0
+                    raw_gamma = cfg.get("gamma", [1.0, 1.0, 1.0])
+                    if isinstance(raw_gamma, (list, tuple)) and len(raw_gamma) == 3:
+                        try:
+                            gamma = [
+                                max(MIN_GAMMA, min(MAX_GAMMA, float(raw_gamma[0]))),
+                                max(MIN_GAMMA, min(MAX_GAMMA, float(raw_gamma[1]))),
+                                max(MIN_GAMMA, min(MAX_GAMMA, float(raw_gamma[2]))),
+                            ]
+                        except (TypeError, ValueError):
+                            gamma = [1.0, 1.0, 1.0]
+                    else:
+                        gamma = [1.0, 1.0, 1.0]
                     disp["brightness"] = bright
                     disp["warmth"] = warmth
                     disp["gamma"] = list(gamma)
@@ -704,6 +924,12 @@ def launch_gui() -> None:
                 tray_menu.addAction(act)
 
             tray_menu.addSeparator()
+            for slot in ("1", "2"):
+                p_act = QAction(f"Load Custom Profile {slot}", self)
+                p_act.triggered.connect(lambda checked=False, s=slot: self.load_custom_profile(s))
+                tray_menu.addAction(p_act)
+
+            tray_menu.addSeparator()
             save_act = QAction("Save Default Profile", self)
             save_act.triggered.connect(self.save_current_profile)
             tray_menu.addAction(save_act)
@@ -725,7 +951,12 @@ def launch_gui() -> None:
                 self.tray_icon.setToolTip(f"Brightness: {b_pct}%\nClick to open • Scroll wheel to adjust")
 
         def show_and_raise(self) -> None:
-            """Restore window visibility and focus."""
+            """Restore window visibility (even if minimized or hidden in tray) and focus."""
+            if self.isMinimized():
+                self.showNormal()
+            self.setWindowState(
+                (self.windowState() & ~Qt.WindowState.WindowMinimized) | Qt.WindowState.WindowActive
+            )
             self.show()
             self.raise_()
             self.activateWindow()
@@ -754,5 +985,37 @@ def launch_gui() -> None:
 
     win = BrightnessMainWindow()
     win.show()
+
+    # Async-signal-safe SIGUSR1 handler + QTimer so duplicate launches always raise this window
+    show_flag = {"pending": False}
+
+    def _on_sigusr1(_signum, _frame) -> None:
+        show_flag["pending"] = True
+
+    signal.signal(signal.SIGUSR1, _on_sigusr1)
+    ipc_timer = QtCore.QTimer(win)
+    ipc_timer.setInterval(150)
+
+    def _poll_show_flag() -> None:
+        if show_flag["pending"]:
+            show_flag["pending"] = False
+            win.show_and_raise()
+
+    ipc_timer.timeout.connect(_poll_show_flag)
+    ipc_timer.start()
+
+    def _cleanup_single_instance() -> None:
+        ipc_timer.stop()
+        if isinstance(lock_fd, int):
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                os.close(lock_fd)
+            except OSError:
+                pass
+
+    app.aboutToQuit.connect(_cleanup_single_instance)
     exec_func = getattr(app, "exec", getattr(app, "exec_", sys.exit))
-    sys.exit(exec_func())
+    try:
+        sys.exit(exec_func())
+    finally:
+        _cleanup_single_instance()

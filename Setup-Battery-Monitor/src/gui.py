@@ -479,8 +479,97 @@ def build_battery_window():
     return app, BatteryAlertWindow()
 
 
+def _acquire_gui_lock(lock_path: Path):
+    """Acquire non-blocking flock so only one Battery Settings window runs at a time."""
+    import fcntl
+
+    try:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return False
+    try:
+        os.ftruncate(fd, 0)
+        os.write(fd, f"{os.getpid()}\n".encode("ascii"))
+    except OSError:
+        pass
+    return fd
+
+
+def _signal_existing_gui(lock_path: Path) -> bool:
+    """Send SIGUSR1 to raise an already-open Battery Settings window."""
+    import signal
+
+    try:
+        pid = int(lock_path.read_text(encoding="ascii").strip().splitlines()[0])
+        if pid <= 0 or pid == os.getpid():
+            return False
+        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", errors="ignore")
+        if "Setup-Battery-Monitor" not in cmdline and "battery-monitor" not in cmdline:
+            return False
+        os.kill(pid, signal.SIGUSR1)
+        return True
+    except (OSError, ValueError, IndexError):
+        return False
+
+
 def launch_gui() -> None:
     """Initialize PySide6 QApplication and show the Battery Alert Customization window."""
+    import fcntl
+    import signal
+    from .config import CONFIG_DIR
+
+    lock_path = CONFIG_DIR / "gui.lock"
+    lock_fd = _acquire_gui_lock(lock_path)
+    if lock_fd is False:
+        _signal_existing_gui(lock_path)
+        print("[ℹ] Battery Alert Settings window is already open — raising existing window.")
+        sys.exit(0)
+
     app, win = build_battery_window()
+    from PySide6.QtCore import Qt, QTimer
+
+    show_flag = {"pending": False}
+
+    def _on_sigusr1(_signum, _frame) -> None:
+        show_flag["pending"] = True
+
+    signal.signal(signal.SIGUSR1, _on_sigusr1)
+    ipc_timer = QTimer(win)
+    ipc_timer.setInterval(150)
+
+    def _poll_show() -> None:
+        if show_flag["pending"]:
+            show_flag["pending"] = False
+            if win.isMinimized():
+                win.showNormal()
+            win.setWindowState(
+                (win.windowState() & ~Qt.WindowState.WindowMinimized) | Qt.WindowState.WindowActive
+            )
+            win.show()
+            win.raise_()
+            win.activateWindow()
+
+    ipc_timer.timeout.connect(_poll_show)
+    ipc_timer.start()
+
+    def _cleanup() -> None:
+        ipc_timer.stop()
+        if isinstance(lock_fd, int):
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                os.close(lock_fd)
+            except OSError:
+                pass
+
+    app.aboutToQuit.connect(_cleanup)
     win.show()
-    sys.exit(app.exec())
+    try:
+        sys.exit(app.exec())
+    finally:
+        _cleanup()

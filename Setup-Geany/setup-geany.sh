@@ -375,8 +375,10 @@ TIMEOUT=30
 # Temperature (0.0 to 1.0; low value = more deterministic code)
 TEMPERATURE=0.2
 EOF
-        echo "  [OK] Created default configuration ($COPILOT_CONF)."
+        chmod 600 "$COPILOT_CONF"
+        echo "  [OK] Created default configuration ($COPILOT_CONF, mode 600)."
     else
+        chmod 600 "$COPILOT_CONF" 2>/dev/null || true
         echo "  [OK] Configuration exists ($COPILOT_CONF)."
     fi
 
@@ -480,10 +482,22 @@ end
 
 geany.status("AI Copilot: Querying " .. cfg.api_url .. " ...")
 
--- Build JSON payload
-local auth_header = ""
+-- Build JSON payload and pass auth header via curl config file (keeps API_KEY out of /proc/<pid>/cmdline)
+local tmp_hdr = nil
+local auth_opt = ""
 if cfg.api_key and cfg.api_key ~= "" then
-    auth_header = "-H " .. shell_quote("Authorization: Bearer " .. cfg.api_key) .. " "
+    tmp_hdr = os.tmpname()
+    os.execute("chmod 600 " .. shell_quote(tmp_hdr))
+    local f_hdr = io.open(tmp_hdr, "w")
+    if f_hdr then
+        local safe_key = cfg.api_key:gsub('[\r\n"]', "")
+        f_hdr:write('header = "Authorization: Bearer ' .. safe_key .. '"\n')
+        f_hdr:close()
+        auth_opt = "-K " .. shell_quote(tmp_hdr) .. " "
+    else
+        os.remove(tmp_hdr)
+        tmp_hdr = nil
+    end
 end
 
 local temp_num = tonumber(cfg.temperature) or 0.2
@@ -494,8 +508,11 @@ local json_payload = string.format(
 )
 
 local tmp_in = os.tmpname()
+os.execute("chmod 600 " .. shell_quote(tmp_in))
 local f_in = io.open(tmp_in, "w")
 if not f_in then
+    if tmp_hdr then os.remove(tmp_hdr) end
+    os.remove(tmp_in)
     geany.message("AI Copilot Error: Failed to create temporary request file.")
     return
 end
@@ -504,13 +521,14 @@ f_in:close()
 
 local curl_cmd = string.format(
     'curl -s -m %d %s-H "Content-Type: application/json" -d @%s %s',
-    math.floor(timeout_num), auth_header, shell_quote(tmp_in), shell_quote(cfg.api_url)
+    math.floor(timeout_num), auth_opt, shell_quote(tmp_in), shell_quote(cfg.api_url)
 )
 
 local handle = io.popen(curl_cmd)
 local response = handle and handle:read("*a") or ""
 if handle then handle:close() end
 os.remove(tmp_in)
+if tmp_hdr then os.remove(tmp_hdr) end
 
 if not response or response == "" then
     geany.status("AI Copilot: No response received (is local model server running?).")
@@ -629,9 +647,21 @@ end
 local cfg = read_config()
 geany.status("AI Explainer: Analyzing code...")
 
-local auth_header = ""
+local tmp_hdr = nil
+local auth_opt = ""
 if cfg.api_key and cfg.api_key ~= "" then
-    auth_header = "-H " .. shell_quote("Authorization: Bearer " .. cfg.api_key) .. " "
+    tmp_hdr = os.tmpname()
+    os.execute("chmod 600 " .. shell_quote(tmp_hdr))
+    local f_hdr = io.open(tmp_hdr, "w")
+    if f_hdr then
+        local safe_key = cfg.api_key:gsub('[\r\n"]', "")
+        f_hdr:write('header = "Authorization: Bearer ' .. safe_key .. '"\n')
+        f_hdr:close()
+        auth_opt = "-K " .. shell_quote(tmp_hdr) .. " "
+    else
+        os.remove(tmp_hdr)
+        tmp_hdr = nil
+    end
 end
 
 local timeout_num = tonumber(cfg.timeout) or 30
@@ -641,8 +671,11 @@ local json_payload = string.format(
 )
 
 local tmp_in = os.tmpname()
+os.execute("chmod 600 " .. shell_quote(tmp_in))
 local f_in = io.open(tmp_in, "w")
 if not f_in then
+    if tmp_hdr then os.remove(tmp_hdr) end
+    os.remove(tmp_in)
     geany.message("AI Explainer Error: Failed to create temporary request file.")
     return
 end
@@ -651,13 +684,14 @@ f_in:close()
 
 local curl_cmd = string.format(
     'curl -s -m %d %s-H "Content-Type: application/json" -d @%s %s',
-    math.floor(timeout_num), auth_header, shell_quote(tmp_in), shell_quote(cfg.api_url)
+    math.floor(timeout_num), auth_opt, shell_quote(tmp_in), shell_quote(cfg.api_url)
 )
 
 local handle = io.popen(curl_cmd)
 local response = handle and handle:read("*a") or ""
 if handle then handle:close() end
 os.remove(tmp_in)
+if tmp_hdr then os.remove(tmp_hdr) end
 
 if not response or response == "" then
     geany.message("AI Explainer Error: No response received from " .. cfg.api_url)

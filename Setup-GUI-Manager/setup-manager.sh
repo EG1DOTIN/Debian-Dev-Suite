@@ -483,8 +483,12 @@ do_update() {
         return 1
     fi
 
+    local pull_branch="$upstream"
+    if [[ "$upstream" == */* ]]; then
+        pull_branch="${upstream#*/}"
+    fi
     if ! run_as_target_user env GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes -o ConnectTimeout=8}" \
-        git -C "$REPO_ROOT" pull --ff-only "$pull_source" "${upstream#origin/}" 2>&1; then
+        git -C "$REPO_ROOT" pull --ff-only "$pull_source" "$pull_branch" 2>&1; then
         log_err "Pull Blocked" "Fast-forward merge failed (branch diverged). Resolve manually with git pull --rebase."
         return 1
     fi

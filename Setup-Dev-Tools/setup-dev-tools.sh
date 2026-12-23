@@ -83,9 +83,95 @@ run_as_target_user() {
 
 fix_user_ownership() {
     if [ "${EUID:-$(id -u)}" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
-        chown -R "${TARGET_USER}:${TARGET_GROUP}" "${LOCAL_BIN}" "${TARGET_HOME}/.local" 2>/dev/null || true
-        [ -f "$BASHRC" ] && chown "${TARGET_USER}:${TARGET_GROUP}" "$BASHRC" 2>/dev/null || true
+        # Never chown -R ~/.local — that corrupts rootless Podman subuid user-namespace mappings.
+        for path in \
+            "${TARGET_HOME}/.local" \
+            "${TARGET_HOME}/.local/share" \
+            "${LOCAL_BIN}" \
+            "${TARGET_HOME}/.local/share/fnm" \
+            "$BASHRC"; do
+            if [ "$path" = "$LOCAL_BIN" ] || [ "$path" = "${TARGET_HOME}/.local/share/fnm" ]; then
+                [ -e "$path" ] && chown -R "${TARGET_USER}:${TARGET_GROUP}" "$path" 2>/dev/null || true
+            else
+                [ -e "$path" ] && chown "${TARGET_USER}:${TARGET_GROUP}" "$path" 2>/dev/null || true
+            fi
+        done
     fi
+}
+
+_make_target_tmp() {
+    local d
+    d="$(mktemp -d)"
+    chmod 755 "$d"
+    if [ "${EUID:-$(id -u)}" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
+        chown "${TARGET_USER}:${TARGET_GROUP}" "$d" 2>/dev/null || true
+    fi
+    printf '%s' "$d"
+}
+
+_verify_tarball_sha256() {
+    local file_path="$1"
+    local file_name="$2"
+    local checksums_url="$3"
+    if [ -z "$checksums_url" ]; then
+        print_warning "No upstream checksum file published for ${file_name}; verifying archive integrity only."
+        return 0
+    fi
+    if ! command -v sha256sum >/dev/null 2>&1; then
+        print_warning "sha256sum not available; skipping checksum check for ${file_name}."
+        return 0
+    fi
+    local csum_tmp expected actual
+    csum_tmp="$(mktemp)"
+    if curl --proto '=https' --tlsv1.2 -fsSL "$checksums_url" -o "$csum_tmp" 2>/dev/null; then
+        expected="$(awk -v fname="$file_name" '$2 == fname || $2 == ("*" fname) {print $1; exit}' "$csum_tmp")"
+        rm -f "$csum_tmp"
+        if [ -n "$expected" ]; then
+            actual="$(sha256sum "$file_path" | awk '{print $1}')"
+            if [ "$actual" != "$expected" ]; then
+                print_error "SHA256 mismatch for ${file_name}! Expected ${expected}, got ${actual}."
+                rm -f "$file_path"
+                return 1
+            fi
+            print_success "Verified SHA256 checksum for ${file_name}"
+            return 0
+        fi
+    else
+        rm -f "$csum_tmp"
+    fi
+    print_warning "Checksum entry for ${file_name} not found in upstream manifest."
+    return 0
+}
+
+_fetch_release_asset_and_checksum() {
+    local api_url="$1"
+    local asset_regex="$2"
+    python3 - "$api_url" "$asset_regex" <<'PYEOF' 2>/dev/null || true
+import json, re, sys, urllib.request
+api_url, pat = sys.argv[1], sys.argv[2]
+req = urllib.request.Request(api_url, headers={"User-Agent": "debian-dev-suite"})
+with urllib.request.urlopen(req, timeout=15) as resp:
+    data = json.loads(resp.read().decode("utf-8"))
+assets = data.get("assets", [])
+asset_url = asset_name = csum_url = ""
+for a in assets:
+    name = a.get("name", "")
+    url = a.get("browser_download_url", "")
+    if not asset_url and re.search(pat, name):
+        asset_url, asset_name = url, name
+    if not csum_url and re.search(r"(checksums\.txt|sha256sums(\.txt)?|\.sha256)$", name, re.I):
+        if name.lower().endswith(".sha256"):
+            continue
+        csum_url = url
+if asset_url and not csum_url:
+    for a in assets:
+        if a.get("name", "") == f"{asset_name}.sha256":
+            csum_url = a.get("browser_download_url", "")
+            break
+tag = data.get("tag_name", "")
+if asset_url:
+    print(f"{asset_url}\t{asset_name}\t{csum_url}\t{tag}")
+PYEOF
 }
 
 mkdir -p "$LOCAL_BIN" 2>/dev/null || true
@@ -209,13 +295,15 @@ install_cli_powertools() {
         print_info "Installing fd (fast modern find alternative in Rust)..."
         detect_arch
         local fd_target="${ARCH}-unknown-linux-gnu"
-        local fd_url
-        fd_url=$(curl -fsSL "https://api.github.com/repos/sharkdp/fd/releases/latest" 2>/dev/null \
-            | grep -Po "\"browser_download_url\": *\"\K[^\"]*fd-[^\"]*${fd_target}\.tar\.gz" | head -n1 || true)
-        if [ -n "$fd_url" ]; then
+        local fd_meta fd_url fd_name fd_csum
+        fd_meta=$(_fetch_release_asset_and_checksum "https://api.github.com/repos/sharkdp/fd/releases/latest" "^fd-.*${fd_target}\.tar\.gz$")
+        IFS=$'\t' read -r fd_url fd_name fd_csum _ <<< "$fd_meta"
+        if [ -n "${fd_url:-}" ]; then
             local fd_tmp
-            fd_tmp="$(mktemp -d)"
-            if curl -fsSL "$fd_url" -o "${fd_tmp}/fd.tar.gz" && tar -xzf "${fd_tmp}/fd.tar.gz" -C "$fd_tmp"; then
+            fd_tmp="$(_make_target_tmp)"
+            if curl --proto '=https' --tlsv1.2 -fsSL "$fd_url" -o "${fd_tmp}/${fd_name}" \
+                && _verify_tarball_sha256 "${fd_tmp}/${fd_name}" "$fd_name" "${fd_csum:-}" \
+                && tar -xzf "${fd_tmp}/${fd_name}" -C "$fd_tmp"; then
                 local fd_bin
                 fd_bin=$(find "$fd_tmp" -type f -name "fd" | head -n1 || true)
                 if [ -n "$fd_bin" ]; then
@@ -234,37 +322,65 @@ install_cli_powertools() {
     if ! command -v eza >/dev/null 2>&1 && [ ! -x "$LOCAL_BIN/eza" ]; then
         print_info "Installing eza (modern Rust alternative to ls)..."
         detect_arch
-        local eza_tmp
-        eza_tmp="$(mktemp -d)"
-        local eza_tar="${eza_tmp}/eza.tar.gz"
-        local eza_url="https://github.com/eza-community/eza/releases/latest/download/eza_${ARCH}-unknown-linux-gnu.tar.gz"
+        local eza_pat="^eza_${ARCH}-unknown-linux-gnu\.tar\.gz$"
         if [ "$ARCH" = "armv7" ]; then
-            eza_url="https://github.com/eza-community/eza/releases/latest/download/eza_arm-unknown-linux-gnueabihf.tar.gz"
+            eza_pat="^eza_arm-unknown-linux-gnueabihf\.tar\.gz$"
         fi
-
-        if curl -fsSL "$eza_url" -o "$eza_tar" && tar -xzf "$eza_tar" -C "$LOCAL_BIN"; then
-            chmod +x "$LOCAL_BIN/eza"
-            print_success "Installed eza binary to $LOCAL_BIN/eza"
+        local eza_meta eza_url eza_name eza_csum
+        eza_meta=$(_fetch_release_asset_and_checksum "https://api.github.com/repos/eza-community/eza/releases/latest" "$eza_pat")
+        IFS=$'\t' read -r eza_url eza_name eza_csum _ <<< "$eza_meta"
+        if [ -n "${eza_url:-}" ]; then
+            local eza_tmp
+            eza_tmp="$(_make_target_tmp)"
+            if curl --proto '=https' --tlsv1.2 -fsSL "$eza_url" -o "${eza_tmp}/${eza_name}" \
+                && _verify_tarball_sha256 "${eza_tmp}/${eza_name}" "$eza_name" "${eza_csum:-}" \
+                && tar -xzf "${eza_tmp}/${eza_name}" -C "$eza_tmp"; then
+                local eza_bin
+                eza_bin=$(find "$eza_tmp" -type f -name "eza" | head -n1 || true)
+                if [ -n "$eza_bin" ]; then
+                    mv "$eza_bin" "$LOCAL_BIN/eza"
+                    chmod +x "$LOCAL_BIN/eza"
+                    print_success "Installed eza binary to $LOCAL_BIN/eza"
+                fi
+            else
+                print_warning "Direct binary download or verification of eza failed; skipping eza."
+            fi
+            rm -rf "$eza_tmp"
         else
-            print_warning "Direct binary download of eza failed; skipping eza."
+            print_warning "Direct release lookup for eza failed; skipping eza."
         fi
-        rm -rf "$eza_tmp"
     else
         print_success "eza is already installed."
     fi
 
-    # Install zoxide (smart cd directory jumper)
+    # Install zoxide (smart cd directory jumper) — pin to latest release tag, never floating main
     if ! command -v zoxide >/dev/null 2>&1 && [ ! -x "$LOCAL_BIN/zoxide" ]; then
         print_info "Installing zoxide (smart directory jumping)..."
-        local zox_tmp
-        zox_tmp="$(mktemp -d)"
-        if curl -fsSL "https://raw.githubusercontent.com/ajeetdsouza/zoxide/main/install.sh" -o "${zox_tmp}/install.sh"; then
-            run_as_target_user sh "${zox_tmp}/install.sh"
-            print_success "Installed zoxide to $LOCAL_BIN/zoxide"
+        detect_arch
+        local zox_pat="^zoxide-.*-${ARCH}-unknown-linux-musl\.tar\.gz$"
+        local zox_meta zox_url zox_name zox_csum zox_tag
+        zox_meta=$(_fetch_release_asset_and_checksum "https://api.github.com/repos/ajeetdsouza/zoxide/releases/latest" "$zox_pat")
+        IFS=$'\t' read -r zox_url zox_name zox_csum zox_tag <<< "$zox_meta"
+        if [ -n "${zox_url:-}" ]; then
+            local zox_tmp
+            zox_tmp="$(_make_target_tmp)"
+            if curl --proto '=https' --tlsv1.2 -fsSL "$zox_url" -o "${zox_tmp}/${zox_name}" \
+                && _verify_tarball_sha256 "${zox_tmp}/${zox_name}" "$zox_name" "${zox_csum:-}" \
+                && tar -xzf "${zox_tmp}/${zox_name}" -C "$zox_tmp"; then
+                local zox_bin
+                zox_bin=$(find "$zox_tmp" -type f -name "zoxide" | head -n1 || true)
+                if [ -n "$zox_bin" ]; then
+                    mv "$zox_bin" "$LOCAL_BIN/zoxide"
+                    chmod +x "$LOCAL_BIN/zoxide"
+                    print_success "Installed zoxide ${zox_tag:-latest} to $LOCAL_BIN/zoxide"
+                fi
+            else
+                print_warning "Failed to download or verify zoxide release; skipping zoxide."
+            fi
+            rm -rf "$zox_tmp"
         else
-            print_warning "Failed to download zoxide installer; skipping zoxide."
+            print_warning "Failed to resolve latest zoxide release archive; skipping zoxide."
         fi
-        rm -rf "$zox_tmp"
     else
         print_success "zoxide is already installed."
     fi
@@ -274,13 +390,15 @@ install_cli_powertools() {
         print_info "Installing xh (fast CLI HTTP/REST tester)..."
         detect_arch
         local xh_target="${ARCH}-unknown-linux-musl"
-        local xh_url
-        xh_url=$(curl -fsSL "https://api.github.com/repos/ducaale/xh/releases/latest" 2>/dev/null \
-            | grep -Po "\"browser_download_url\": *\"\K[^\"]*xh-[^\"]*${xh_target}\.tar\.gz" | head -n1 || true)
-        if [ -n "$xh_url" ]; then
+        local xh_meta xh_url xh_name xh_csum
+        xh_meta=$(_fetch_release_asset_and_checksum "https://api.github.com/repos/ducaale/xh/releases/latest" "^xh-.*${xh_target}\.tar\.gz$")
+        IFS=$'\t' read -r xh_url xh_name xh_csum _ <<< "$xh_meta"
+        if [ -n "${xh_url:-}" ]; then
             local xh_tmp
-            xh_tmp="$(mktemp -d)"
-            if curl -fsSL "$xh_url" -o "${xh_tmp}/xh.tar.gz" && tar -xzf "${xh_tmp}/xh.tar.gz" -C "$xh_tmp"; then
+            xh_tmp="$(_make_target_tmp)"
+            if curl --proto '=https' --tlsv1.2 -fsSL "$xh_url" -o "${xh_tmp}/${xh_name}" \
+                && _verify_tarball_sha256 "${xh_tmp}/${xh_name}" "$xh_name" "${xh_csum:-}" \
+                && tar -xzf "${xh_tmp}/${xh_name}" -C "$xh_tmp"; then
                 local xh_bin
                 xh_bin=$(find "$xh_tmp" -type f -name "xh" | head -n1 || true)
                 if [ -n "$xh_bin" ]; then
@@ -320,21 +438,26 @@ install_git_tools() {
         if [ "$ARCH" = "arm64" ]; then lg_arch="arm64"; fi
         if [ "$ARCH" = "armv7" ]; then lg_arch="armv6"; fi
 
-        local lg_version
-        lg_version=$(curl -fsS "https://api.github.com/repos/jesseduffield/lazygit/releases/latest" 2>/dev/null | grep -Po '"tag_name": *"v\K[^"]*' || echo "0.44.1")
-        local lg_url="https://github.com/jesseduffield/lazygit/releases/download/v${lg_version}/lazygit_${lg_version}_Linux_${lg_arch}.tar.gz"
-
-        local lg_tmp
-        lg_tmp="$(mktemp -d)"
-        local lg_tar="${lg_tmp}/lazygit.tar.gz"
-        if curl -fsSL "$lg_url" -o "$lg_tar" && tar -xzf "$lg_tar" -C "$lg_tmp" lazygit; then
-            mv "${lg_tmp}/lazygit" "$LOCAL_BIN/lazygit"
-            chmod +x "$LOCAL_BIN/lazygit"
-            print_success "Installed LazyGit v${lg_version} to $LOCAL_BIN/lazygit"
+        local lg_meta lg_url lg_name lg_csum lg_tag
+        lg_meta=$(_fetch_release_asset_and_checksum "https://api.github.com/repos/jesseduffield/lazygit/releases/latest" "^lazygit_.*_Linux_${lg_arch}\.tar\.gz$")
+        IFS=$'\t' read -r lg_url lg_name lg_csum lg_tag <<< "$lg_meta"
+        if [ -n "${lg_url:-}" ]; then
+            local lg_tmp
+            lg_tmp="$(_make_target_tmp)"
+            local lg_tar="${lg_tmp}/${lg_name}"
+            if curl --proto '=https' --tlsv1.2 -fsSL "$lg_url" -o "$lg_tar" \
+                && _verify_tarball_sha256 "$lg_tar" "$lg_name" "${lg_csum:-}" \
+                && tar -xzf "$lg_tar" -C "$lg_tmp" lazygit; then
+                mv "${lg_tmp}/lazygit" "$LOCAL_BIN/lazygit"
+                chmod +x "$LOCAL_BIN/lazygit"
+                print_success "Installed LazyGit ${lg_tag:-latest} to $LOCAL_BIN/lazygit"
+            else
+                print_warning "Failed to download or verify LazyGit; skipping."
+            fi
+            rm -rf "$lg_tmp"
         else
-            print_warning "Failed to download LazyGit; skipping."
+            print_warning "Failed to resolve latest LazyGit release; skipping."
         fi
-        rm -rf "$lg_tmp"
     else
         print_success "LazyGit is already installed."
     fi
@@ -350,13 +473,15 @@ install_git_tools() {
             print_info "Installing delta (syntax-highlighted Git diff pager in Rust)..."
             detect_arch
             local delta_target="${ARCH}-unknown-linux-musl"
-            local delta_url
-            delta_url=$(curl -fsSL "https://api.github.com/repos/dandavison/delta/releases/latest" 2>/dev/null \
-                | grep -Po "\"browser_download_url\": *\"\K[^\"]*delta-[^\"]*${delta_target}\.tar\.gz" | head -n1 || true)
-            if [ -n "$delta_url" ]; then
+            local delta_meta delta_url delta_name delta_csum
+            delta_meta=$(_fetch_release_asset_and_checksum "https://api.github.com/repos/dandavison/delta/releases/latest" "^delta-.*${delta_target}\.tar\.gz$")
+            IFS=$'\t' read -r delta_url delta_name delta_csum _ <<< "$delta_meta"
+            if [ -n "${delta_url:-}" ]; then
                 local delta_tmp
-                delta_tmp="$(mktemp -d)"
-                if curl -fsSL "$delta_url" -o "${delta_tmp}/delta.tar.gz" && tar -xzf "${delta_tmp}/delta.tar.gz" -C "$delta_tmp"; then
+                delta_tmp="$(_make_target_tmp)"
+                if curl --proto '=https' --tlsv1.2 -fsSL "$delta_url" -o "${delta_tmp}/${delta_name}" \
+                    && _verify_tarball_sha256 "${delta_tmp}/${delta_name}" "$delta_name" "${delta_csum:-}" \
+                    && tar -xzf "${delta_tmp}/${delta_name}" -C "$delta_tmp"; then
                     local delta_bin
                     delta_bin=$(find "$delta_tmp" -type f -name "delta" | head -n1 || true)
                     if [ -n "$delta_bin" ]; then
@@ -415,16 +540,38 @@ install_dev_runtimes() {
     # Python: uv (100% User-Space Astral package & virtualenv manager - ZERO root privileges)
     if ! command -v uv >/dev/null 2>&1 && [ ! -x "$LOCAL_BIN/uv" ]; then
         print_info "Installing uv in user-space ($LOCAL_BIN/uv; 0 root privileges)..."
-        local uv_tmp
-        uv_tmp="$(mktemp -d)"
-        if curl -LsSf "https://astral.sh/uv/install.sh" -o "${uv_tmp}/install.sh"; then
-            chmod 644 "${uv_tmp}/install.sh"
-            run_as_target_user UV_INSTALL_DIR="$LOCAL_BIN" CARGO_DIST_FORCE_INSTALL_DIR="$LOCAL_BIN" UV_NO_MODIFY_PATH=1 sh "${uv_tmp}/install.sh"
-            chmod +x "$LOCAL_BIN/uv" "$LOCAL_BIN/uvx" 2>/dev/null || true
+        detect_arch
+        local uv_pat="^uv-${ARCH}-unknown-linux-(gnu|musl)\.tar\.gz$"
+        local uv_meta uv_url uv_name uv_csum
+        uv_meta=$(_fetch_release_asset_and_checksum "https://api.github.com/repos/astral-sh/uv/releases/latest" "$uv_pat")
+        IFS=$'\t' read -r uv_url uv_name uv_csum _ <<< "$uv_meta"
+        if [ -n "${uv_url:-}" ]; then
+            local uv_tmp
+            uv_tmp="$(_make_target_tmp)"
+            if curl --proto '=https' --tlsv1.2 -fsSL "$uv_url" -o "${uv_tmp}/${uv_name}" \
+                && _verify_tarball_sha256 "${uv_tmp}/${uv_name}" "$uv_name" "${uv_csum:-}" \
+                && tar -xzf "${uv_tmp}/${uv_name}" -C "$uv_tmp"; then
+                local uv_bin uvx_bin
+                uv_bin=$(find "$uv_tmp" -type f -name "uv" | head -n1 || true)
+                uvx_bin=$(find "$uv_tmp" -type f -name "uvx" | head -n1 || true)
+                [ -n "$uv_bin" ] && mv "$uv_bin" "$LOCAL_BIN/uv" && chmod +x "$LOCAL_BIN/uv"
+                [ -n "$uvx_bin" ] && mv "$uvx_bin" "$LOCAL_BIN/uvx" && chmod +x "$LOCAL_BIN/uvx"
+            else
+                print_warning "Failed to download or verify uv release archive."
+            fi
+            rm -rf "$uv_tmp"
         else
-            print_warning "Failed to download uv installer."
+            local uv_tmp
+            uv_tmp="$(_make_target_tmp)"
+            if curl --proto '=https' --tlsv1.2 -LsSf "https://astral.sh/uv/install.sh" -o "${uv_tmp}/install.sh"; then
+                chmod 644 "${uv_tmp}/install.sh"
+                run_as_target_user UV_INSTALL_DIR="$LOCAL_BIN" CARGO_DIST_FORCE_INSTALL_DIR="$LOCAL_BIN" UV_NO_MODIFY_PATH=1 sh "${uv_tmp}/install.sh"
+                chmod +x "$LOCAL_BIN/uv" "$LOCAL_BIN/uvx" 2>/dev/null || true
+            else
+                print_warning "Failed to download uv installer."
+            fi
+            rm -rf "$uv_tmp"
         fi
-        rm -rf "$uv_tmp"
     fi
 
     # Verify strictly user-space installation (never touches /usr/local/bin)
@@ -440,8 +587,8 @@ install_dev_runtimes() {
     if ! command -v fnm >/dev/null 2>&1 && [ ! -x "$LOCAL_BIN/fnm" ]; then
         print_info "Installing fnm (Fast Node Manager in Rust; replaces nvm)..."
         local fnm_tmp
-        fnm_tmp="$(mktemp -d)"
-        if curl -fsSL "https://fnm.vercel.app/install" -o "${fnm_tmp}/install.sh"; then
+        fnm_tmp="$(_make_target_tmp)"
+        if curl --proto '=https' --tlsv1.2 -fsSL "https://fnm.vercel.app/install" -o "${fnm_tmp}/install.sh"; then
             chmod 644 "${fnm_tmp}/install.sh"
             run_as_target_user bash "${fnm_tmp}/install.sh" --skip-shell
         else
@@ -524,21 +671,26 @@ install_containers() {
         if [ "$ARCH" = "arm64" ]; then ld_arch="arm64"; fi
         if [ "$ARCH" = "armv7" ]; then ld_arch="armv6"; fi
 
-        local ld_version
-        ld_version=$(curl -fsS "https://api.github.com/repos/jesseduffield/lazydocker/releases/latest" 2>/dev/null | grep -Po '"tag_name": *"v\K[^"]*' || echo "0.23.3")
-        local ld_url="https://github.com/jesseduffield/lazydocker/releases/download/v${ld_version}/lazydocker_${ld_version}_Linux_${ld_arch}.tar.gz"
-
-        local ld_tmp
-        ld_tmp="$(mktemp -d)"
-        local ld_tar="${ld_tmp}/lazydocker.tar.gz"
-        if curl -fsSL "$ld_url" -o "$ld_tar" && tar -xzf "$ld_tar" -C "$ld_tmp" lazydocker; then
-            mv "${ld_tmp}/lazydocker" "$LOCAL_BIN/lazydocker"
-            chmod +x "$LOCAL_BIN/lazydocker"
-            print_success "Installed lazydocker to $LOCAL_BIN/lazydocker"
+        local ld_meta ld_url ld_name ld_csum
+        ld_meta=$(_fetch_release_asset_and_checksum "https://api.github.com/repos/jesseduffield/lazydocker/releases/latest" "^lazydocker_.*_Linux_${ld_arch}\.tar\.gz$")
+        IFS=$'\t' read -r ld_url ld_name ld_csum _ <<< "$ld_meta"
+        if [ -n "${ld_url:-}" ]; then
+            local ld_tmp
+            ld_tmp="$(_make_target_tmp)"
+            local ld_tar="${ld_tmp}/${ld_name}"
+            if curl --proto '=https' --tlsv1.2 -fsSL "$ld_url" -o "$ld_tar" \
+                && _verify_tarball_sha256 "$ld_tar" "$ld_name" "${ld_csum:-}" \
+                && tar -xzf "$ld_tar" -C "$ld_tmp" lazydocker; then
+                mv "${ld_tmp}/lazydocker" "$LOCAL_BIN/lazydocker"
+                chmod +x "$LOCAL_BIN/lazydocker"
+                print_success "Installed lazydocker to $LOCAL_BIN/lazydocker"
+            else
+                print_warning "Failed to download or verify lazydocker; skipping."
+            fi
+            rm -rf "$ld_tmp"
         else
-            print_warning "Failed to download lazydocker; skipping."
+            print_warning "Failed to resolve latest lazydocker release; skipping."
         fi
-        rm -rf "$ld_tmp"
     else
         print_success "lazydocker is already installed."
     fi
@@ -658,8 +810,12 @@ if [ "$COMMAND_MODE" = true ]; then
     SYSTEM_PROMPT="You are a precise Linux shell command generator. Return ONLY the single executable bash command. Do not wrap in markdown quotes, backticks, or provide explanations."
 fi
 
-# Send JSON payload safely via python3 using environment variables to eliminate code injection risks
-AI_SERVER_URL="$SERVER_URL" AI_TIMEOUT="$TIMEOUT" AI_SYSTEM="$SYSTEM_PROMPT" AI_USER="$FULL_PROMPT" AI_CMD_MODE="$COMMAND_MODE" python3 - << 'PYEOF'
+# Send JSON payload safely via temp file (avoids E2BIG on large piped inputs and keeps prompts out of ps/env)
+PROMPT_FILE="$(mktemp)"
+trap 'rm -f "$PROMPT_FILE"' EXIT
+printf '%s' "$FULL_PROMPT" > "$PROMPT_FILE"
+
+AI_SERVER_URL="$SERVER_URL" AI_TIMEOUT="$TIMEOUT" AI_SYSTEM="$SYSTEM_PROMPT" AI_PROMPT_FILE="$PROMPT_FILE" AI_CMD_MODE="$COMMAND_MODE" python3 - << 'PYEOF'
 import os
 import sys
 import json
@@ -672,7 +828,9 @@ except ValueError:
     timeout_sec = 60.0
 
 system_prompt = os.environ.get("AI_SYSTEM", "")
-user_prompt = os.environ.get("AI_USER", "")
+prompt_file = os.environ.get("AI_PROMPT_FILE", "")
+with open(prompt_file, "r", encoding="utf-8", errors="replace") as f:
+    user_prompt = f.read()
 cmd_mode = os.environ.get("AI_CMD_MODE", "false") == "true"
 
 payload = {
@@ -718,8 +876,9 @@ configure_shell_environment() {
         cp -p "$BASHRC" "${BASHRC}.bak.$(date +%F_%H%M%S)"
     fi
 
-    # Remove existing block if present (both modern and legacy markers)
-    if grep -q -E "# >>> Debian-Dev-(Suite|Setup): Dev-Tools >>>" "$BASHRC" 2>/dev/null; then
+    # Remove existing block only when both start and end markers exist
+    if grep -q -E "# >>> Debian-Dev-(Suite|Setup): Dev-Tools >>>" "$BASHRC" 2>/dev/null \
+       && grep -q -E "# <<< Debian-Dev-(Suite|Setup): Dev-Tools <<<" "$BASHRC" 2>/dev/null; then
         sed -i -E "/# >>> Debian-Dev-(Suite|Setup): Dev-Tools >>>/,/# <<< Debian-Dev-(Suite|Setup): Dev-Tools <<</d" "$BASHRC"
     fi
 

@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 
 ###############################################################################
 # Universal Google Drive Setup & Mount for Debian-based Linux Systems
@@ -17,7 +17,7 @@
 #   ./setup-GoogleDrive.sh --help        # Show help and usage instructions
 ###############################################################################
 
-set -u
+set -euo pipefail
 
 # Dynamic User & Target Home Lookup (Zero hardcoding, dual-root/user safe)
 TARGET_USER="${SUDO_USER:-}"
@@ -36,8 +36,22 @@ BIN_DIR="$TARGET_HOME/GoogleDrive-Bin"
 LOG_DIR="$TARGET_HOME/.cache/rclone"
 MOUNT_LOG="$LOG_DIR/gdrive-mount.log"
 
+TARGET_GROUP="$(id -gn "$TARGET_USER" 2>/dev/null || echo "$TARGET_USER")"
+ORIG_PATH="${PATH:-}"
 PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin:"$BIN_DIR":$PATH
 export PATH
+
+run_rclone_as_user() {
+    if [ "$(id -u)" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
+        if command -v runuser >/dev/null 2>&1; then
+            HOME="$TARGET_HOME" runuser -u "$TARGET_USER" -- rclone "$@"
+        else
+            sudo -u "$TARGET_USER" env HOME="$TARGET_HOME" rclone "$@"
+        fi
+    else
+        rclone "$@"
+    fi
+}
 
 ###############################################################################
 # Help / Usage
@@ -179,10 +193,10 @@ install_gdrive()
         read -r _ || true
     fi
 
-    rclone config
+    run_rclone_as_user config
 
     # Detect configured remotes
-    CONFIGURED_REMOTES=$(rclone listremotes 2>/dev/null || true)
+    CONFIGURED_REMOTES=$(run_rclone_as_user listremotes 2>/dev/null || true)
     REMOTE_NAME="gdrive"
 
     if echo "$CONFIGURED_REMOTES" | grep -q "^${REMOTE_NAME}:"; then
@@ -215,7 +229,7 @@ install_gdrive()
 
     # 5. Create 'mount-gdrive' Script in GoogleDrive-Bin
     cat > "$BIN_DIR/mount-gdrive" <<EOF
-#!/bin/sh
+#!/usr/bin/env bash
 
 # Google Drive Mount Script
 # Uses Rclone VFS caching for responsive and reliable access.
@@ -240,7 +254,7 @@ echo "Mounting Google Drive (\$REMOTE:) to \$MOUNT..."
 # --vfs-cache-max-age 24h     : retains active files in cache for 24 hours
 # --vfs-cache-max-size 10G    : limits local cache size so disk does not fill up
 # --drive-chunk-size 64M      : increases upload chunk from default 8M to 64M (3-5x faster uploads)
-# --drive-use-trash=false     : deletes files directly on remote without slow trash metadata updates
+# --drive-use-trash=true      : moves deleted files to Google Drive Trash (safe recovery)
 # --dir-cache-time 1000h      : caches folder tree for instant folder navigation
 # --poll-interval 1m          : polls Google Drive API for remote changes every minute
 # --buffer-size 16M           : low memory footprint for read streaming
@@ -250,7 +264,7 @@ rclone mount "\$REMOTE:" "\$MOUNT" \\
     --vfs-cache-max-age 24h \\
     --vfs-cache-max-size 10G \\
     --drive-chunk-size 64M \\
-    --drive-use-trash=false \\
+    --drive-use-trash=true \\
     --dir-cache-time 1000h \\
     --poll-interval 1m \\
     --buffer-size 16M \\
@@ -280,7 +294,7 @@ EOF
 
     # 6. Create 'unmount-gdrive' Script in GoogleDrive-Bin
     cat > "$BIN_DIR/unmount-gdrive" <<EOF
-#!/bin/sh
+#!/usr/bin/env bash
 
 # Google Drive Unmount Script
 
@@ -335,30 +349,44 @@ EOF
     # 7. Create Fast Direct Sync Scripts ('gdrive-push' and 'gdrive-pull')
     # These bypass FUSE completely, offering maximum multi-threaded upload/download speeds
     cat > "$BIN_DIR/gdrive-push" <<EOF
-#!/bin/sh
+#!/usr/bin/env bash
 # Fast Multi-Threaded Direct Upload to Google Drive (Zero FUSE lag)
 SOURCE="$MOUNT_DIR"
 REMOTE="$REMOTE_NAME"
+
+if mountpoint -q "\$SOURCE"; then
+    echo "ERROR: \$SOURCE is currently mounted via FUSE! Run 'unmount-gdrive' before using gdrive-push to avoid copying the remote onto itself." >&2
+    exit 1
+fi
 
 echo "=================================================="
 echo "Uploading local \$SOURCE to \$REMOTE: ..."
 echo "=================================================="
 
-rclone copy "\$SOURCE" "\$REMOTE:" \\
+if rclone copy "\$SOURCE" "\$REMOTE:" \\
     --transfers 4 \\
     --checkers 8 \\
     --drive-chunk-size 64M \\
-    --progress
-
-echo
-echo "SUCCESS: Upload to Google Drive completed."
+    --progress; then
+    echo
+    echo "SUCCESS: Upload to Google Drive completed."
+else
+    echo
+    echo "ERROR: Upload to Google Drive failed." >&2
+    exit 1
+fi
 EOF
 
     cat > "$BIN_DIR/gdrive-pull" <<EOF
-#!/bin/sh
+#!/usr/bin/env bash
 # Fast Multi-Threaded Direct Download from Google Drive (Zero FUSE lag)
 DEST="$MOUNT_DIR"
 REMOTE="$REMOTE_NAME"
+
+if mountpoint -q "\$DEST"; then
+    echo "ERROR: \$DEST is currently mounted via FUSE! Run 'unmount-gdrive' before using gdrive-pull to avoid copying the remote onto itself." >&2
+    exit 1
+fi
 
 echo "=================================================="
 echo "Downloading from \$REMOTE: to \$DEST ..."
@@ -366,14 +394,18 @@ echo "=================================================="
 
 mkdir -p "\$DEST"
 
-rclone copy "\$REMOTE:" "\$DEST" \\
+if rclone copy "\$REMOTE:" "\$DEST" \\
     --transfers 4 \\
     --checkers 8 \\
     --drive-chunk-size 64M \\
-    --progress
-
-echo
-echo "SUCCESS: Download from Google Drive completed."
+    --progress; then
+    echo
+    echo "SUCCESS: Download from Google Drive completed."
+else
+    echo
+    echo "ERROR: Download from Google Drive failed." >&2
+    exit 1
+fi
 EOF
 
     chmod +x "$BIN_DIR/gdrive-push"
@@ -402,15 +434,16 @@ EOF
         fi
     fi
 
-    # 9. Ensure $BIN_DIR is in $PATH
+    # 9. Ensure $BIN_DIR is in $PATH (check original PATH before script prepended $BIN_DIR)
     PATH_UPDATED=0
-    case ":$PATH:" in
+    case ":$ORIG_PATH:" in
         *":$BIN_DIR:"*)
-            # Already in current PATH
+            # Already in original PATH
             ;;
         *)
-            # Add to ~/.bashrc if not present
+            # Add to ~/.bashrc if not present (with timestamped backup)
             if [ -f "$TARGET_HOME/.bashrc" ] && ! grep -q 'GoogleDrive-Bin' "$TARGET_HOME/.bashrc"; then
+                cp -p "$TARGET_HOME/.bashrc" "$TARGET_HOME/.bashrc.bak.$(date +%F_%H%M%S)"
                 echo '' >> "$TARGET_HOME/.bashrc"
                 echo '# User bin path for Google Drive scripts' >> "$TARGET_HOME/.bashrc"
                 echo 'export PATH="$HOME/GoogleDrive-Bin:$PATH"' >> "$TARGET_HOME/.bashrc"
@@ -623,18 +656,18 @@ uninstall_gdrive()
     echo "--------------------------------------------------"
     REMOVE_PACKAGES="n"
     if [ -t 0 ]; then
-        printf "Do you want to uninstall system packages (rclone, fuse3/fuse)? [y/N]: "
+        printf "Do you want to uninstall 'rclone' (keeping fuse3/fuse so AppImages & Flatpak stay working)? [y/N]: "
         read -r REMOVE_PACKAGES || REMOVE_PACKAGES="n"
     fi
     case "$REMOVE_PACKAGES" in
         [yY]|[yY][eE][sS])
-            echo "Removing system packages..."
-            sudo apt remove --purge -y rclone fuse3 fuse 2>/dev/null || true
+            echo "Removing rclone package..."
+            sudo apt remove --purge -y rclone 2>/dev/null || true
             sudo apt autoremove -y 2>/dev/null || true
-            echo "  [OK] Packages (rclone, fuse) uninstalled."
+            echo "  [OK] rclone uninstalled (fuse3/fuse preserved)."
             ;;
         *)
-            echo "  Kept system packages (rclone, fuse) installed."
+            echo "  Kept system packages installed."
             ;;
     esac
     echo "--------------------------------------------------"

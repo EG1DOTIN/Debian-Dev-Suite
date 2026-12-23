@@ -563,7 +563,7 @@ class SettingsDialog(QDialog):
         self.pending_commands = []
         for item_id, (item, combo, orig_mode) in self._controls.items():
             desired = combo.currentData()
-            if desired != orig_mode or (item_id == "detailed-conky" and desired == "ENABLED"):
+            if desired != orig_mode or (item_id == "detailed-conkey" and desired == "ENABLED"):
                 arg = "on" if desired == "ENABLED" else "off"
                 script_path = REPO_ROOT / item["script"]
                 cmd = ["bash", str(script_path), item["flag"], arg]

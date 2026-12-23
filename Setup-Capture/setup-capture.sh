@@ -67,27 +67,47 @@ EOF
 do_install() {
     print_header "Installing Lightweight Dev Capture Suite (Flameshot + SSR)"
 
-    local missing=()
-    dpkg -s flameshot >/dev/null 2>&1 || missing+=(flameshot)
-    if apt-cache policy simplescreenrecorder 2>/dev/null | grep -qE 'Candidate:\s*[^ (]'; then
-        dpkg -s simplescreenrecorder >/dev/null 2>&1 || missing+=(simplescreenrecorder)
-    else
-        print_warn "simplescreenrecorder not found in APT repos; installing flameshot only."
-    fi
+    local need_flameshot=false
+    local need_ssr=false
+    dpkg -s flameshot >/dev/null 2>&1 || need_flameshot=true
+    dpkg -s simplescreenrecorder >/dev/null 2>&1 || need_ssr=true
 
-    if [ "${#missing[@]}" -gt 0 ]; then
-        print_info "Installing: ${missing[*]}..."
-        if [ "${EUID:-$(id -u)}" -eq 0 ]; then
-            apt-get update && apt-get install -y "${missing[@]}"
-        else
-            sudo apt-get update && sudo apt-get install -y "${missing[@]}"
+    if [ "$need_flameshot" = true ] || [ "$need_ssr" = true ]; then
+        local apt_prefix=()
+        if [ "${EUID:-$(id -u)}" -ne 0 ]; then
+            if [ ! -t 0 ] && ! sudo -n true >/dev/null 2>&1; then
+                print_fail "Root privileges required to install APT packages (non-interactive session detected)."
+                print_info "Run via GUI Manager (pkexec) or in terminal: sudo ./Setup-Capture/setup-capture.sh --install"
+                return 1
+            fi
+            apt_prefix=(sudo)
+        fi
+
+        print_info "Refreshing APT package lists..."
+        "${apt_prefix[@]}" apt-get update
+
+        local missing=()
+        [ "$need_flameshot" = true ] && missing+=(flameshot)
+        if [ "$need_ssr" = true ]; then
+            if apt-cache policy simplescreenrecorder 2>/dev/null | grep -qE 'Candidate:\s*[^ (]'; then
+                missing+=(simplescreenrecorder)
+            else
+                print_warn "simplescreenrecorder not found in APT repos; installing flameshot only."
+            fi
+        fi
+
+        if [ "${#missing[@]}" -gt 0 ]; then
+            print_info "Installing: ${missing[*]}..."
+            DEBIAN_FRONTEND=noninteractive "${apt_prefix[@]}" apt-get install -y "${missing[@]}"
         fi
     else
         print_pass "Capture tools already installed."
     fi
 
-    # Respect user preference: default Flameshot tray autostart ON, toggleable via Settings / CLI
-    manage_autostart on >/dev/null 2>&1 || true
+    # Enable Flameshot tray autostart by default only on first install (preserve prior --autostart off)
+    if [ ! -f "$AUTOSTART_FILE" ]; then
+        manage_autostart on || true
+    fi
 
     echo
     if [ "${XDG_SESSION_TYPE:-x11}" = "wayland" ]; then
@@ -114,8 +134,8 @@ Hidden=false
 X-GNOME-Autostart-enabled=true
 EOF
             chmod 644 "$AUTOSTART_FILE"
-            if [ "${EUID:-$(id -u)}" -eq 0 ]; then
-                chown "$TARGET_USER:$TARGET_GROUP" "$AUTOSTART_FILE" 2>/dev/null || true
+            if [ "${EUID:-$(id -u)}" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
+                chown "$TARGET_USER:$TARGET_GROUP" "$TARGET_HOME/.config" "$AUTOSTART_DIR" "$AUTOSTART_FILE" 2>/dev/null || true
             fi
             print_pass "Flameshot tray autostart ENABLED ($AUTOSTART_FILE)."
             ;;
@@ -133,8 +153,8 @@ Hidden=true
 X-GNOME-Autostart-enabled=false
 EOF
             chmod 644 "$AUTOSTART_FILE"
-            if [ "${EUID:-$(id -u)}" -eq 0 ]; then
-                chown "$TARGET_USER:$TARGET_GROUP" "$AUTOSTART_FILE" 2>/dev/null || true
+            if [ "${EUID:-$(id -u)}" -eq 0 ] && [ "$TARGET_USER" != "root" ]; then
+                chown "$TARGET_USER:$TARGET_GROUP" "$TARGET_HOME/.config" "$AUTOSTART_DIR" "$AUTOSTART_FILE" 2>/dev/null || true
             fi
             print_info "Flameshot tray set to MANUAL start only ($AUTOSTART_FILE Hidden=true)."
             ;;

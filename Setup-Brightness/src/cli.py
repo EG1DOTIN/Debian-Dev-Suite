@@ -40,7 +40,30 @@ def build_parser() -> argparse.ArgumentParser:
         "--preset",
         type=str,
         metavar="NAME",
-        help="Apply quick preset: day, office, evening, night, ultradim",
+        help="Apply preset (uses saved custom defaults if set): day, office, evening, night, ultradim",
+    )
+    parser.add_argument(
+        "--save-preset",
+        type=str,
+        metavar="NAME",
+        help="Save custom default values for preset (day, office, evening, night, ultradim)",
+    )
+    parser.add_argument(
+        "--reset-presets",
+        action="store_true",
+        help="Reset all preset defaults back to factory values",
+    )
+    parser.add_argument(
+        "--save-profile",
+        choices=("1", "2"),
+        metavar="SLOT",
+        help="Save current display/backlight state to custom profile slot (1 or 2)",
+    )
+    parser.add_argument(
+        "--load-profile",
+        choices=("1", "2"),
+        metavar="SLOT",
+        help="Load and apply saved custom profile slot (1 or 2)",
     )
     parser.add_argument("--display", type=str, metavar="NAME", help="Target specific display name (e.g. eDP-1, HDMI-1)")
     parser.add_argument("--restore", action="store_true", help="Silently restore saved settings on system startup")
@@ -104,21 +127,98 @@ def run_cli(args: argparse.Namespace) -> None:
         return
 
     if args.status:
-        print(json.dumps({"displays": displays, "hardware_backlights": hw_devices}, indent=2))
+        effective = ProfileManager.get_effective_presets()
+        slots = {
+            f"profile{s}": ProfileManager.get_saved_slot(s)
+            for s in ("1", "2")
+        }
+        print(json.dumps({
+            "displays": displays,
+            "hardware_backlights": hw_devices,
+            "presets": effective,
+            "saved_profiles": slots,
+        }, indent=2))
         return
+
+    if args.reset_presets:
+        if ProfileManager.reset_preset_overrides():
+            print("[✓] Reset all presets to factory defaults.")
+            return
+        print("[-] Error: Failed to reset preset defaults.")
+        sys.exit(1)
+
+    if args.save_preset:
+        p_name = args.save_preset.lower()
+        if p_name not in PRESETS:
+            print(f"[-] Error: Unknown preset '{args.save_preset}'. Choose from: {', '.join(PRESETS.keys())}")
+            sys.exit(1)
+        base = ProfileManager.get_effective_presets()[p_name]
+        sw_pct = args.set if args.set is not None else (
+            int(round(displays[0]["brightness"] * 100)) if displays else base["software_pct"]
+        )
+        hw_pct = args.hw_set if args.hw_set is not None else (
+            hw_devices[0]["percent"] if hw_devices else base["hw_pct"]
+        )
+        w_pct = args.warmth if args.warmth is not None else base["warmth"]
+        if ProfileManager.save_preset_override(p_name, sw_pct, hw_pct, w_pct):
+            print(f"[✓] Saved custom default for preset '{p_name}': Software={sw_pct}% | HW={hw_pct}% | Warmth={w_pct}%")
+            return
+        print(f"[-] Error: Failed to save preset default '{p_name}'.")
+        sys.exit(1)
+
+    if args.load_profile:
+        slot = ProfileManager.get_saved_slot(args.load_profile)
+        if not slot:
+            print(f"[-] Error: Custom Profile {args.load_profile} is empty. Save one first with --save-profile {args.load_profile} or in GUI.")
+            sys.exit(1)
+        if "hw_backlight" in slot and hw_devices:
+            HardwareBacklightManager.set_backlight_percent(slot["hw_backlight"])
+        disp_cfgs = slot.get("displays", {})
+        applied = 0
+        for disp in displays:
+            if disp["name"] in disp_cfgs:
+                entry = disp_cfgs[disp["name"]]
+                bright = entry.get("brightness", 1.0)
+                gamma = entry.get("gamma", [1.0, 1.0, 1.0])
+                if len(gamma) == 3 and DisplayManager.apply_display_settings(disp["name"], bright, gamma):
+                    applied += 1
+        print(f"[✓] Loaded Custom Profile {args.load_profile} ('{slot.get('label', f'Profile {args.load_profile}')}') on {applied} display(s).")
+        return
+
+    if args.save_profile:
+        slot_data = {"link_displays": True, "displays": {}}
+        if hw_devices:
+            slot_data["hw_backlight"] = hw_devices[0]["percent"]
+        for disp in displays:
+            slot_data["displays"][disp["name"]] = {
+                "brightness": disp["brightness"],
+                "warmth": disp.get("warmth", 0),
+                "gamma": disp["gamma"],
+            }
+        if ProfileManager.save_slot(args.save_profile, slot_data):
+            print(f"[✓] Saved current settings to Custom Profile {args.save_profile}.")
+            return
+        print(f"[-] Error: Failed to save Custom Profile {args.save_profile}.")
+        sys.exit(1)
 
     if args.preset:
         p_name = args.preset.lower()
-        if p_name not in PRESETS:
-            print(f"[-] Error: Unknown preset '{args.preset}'. Choose from: {', '.join(PRESETS.keys())}")
+        effective = ProfileManager.get_effective_presets()
+        if p_name not in effective:
+            print(f"[-] Error: Unknown preset '{args.preset}'. Choose from: {', '.join(effective.keys())}")
             sys.exit(1)
-        preset = PRESETS[p_name]
+        preset = effective[p_name]
         if hw_devices:
             HardwareBacklightManager.set_backlight_percent(preset["hw_pct"])
         rgb = WarmthEngine.warmth_to_rgb(preset["warmth"])
         target_displays = [d for d in displays if (not args.display or d["name"] == args.display)]
+        if args.display and not target_displays:
+            print(f"[-] Error: Display '{args.display}' not connected.")
+            sys.exit(1)
         for disp in target_displays:
-            DisplayManager.apply_display_settings(disp["name"], preset["software_pct"] / 100.0, rgb)
+            if not DisplayManager.apply_display_settings(disp["name"], preset["software_pct"] / 100.0, rgb):
+                print(f"[-] Error: Failed to apply preset to {disp['name']}.")
+                sys.exit(1)
         print(f"[✓] Applied preset '{preset['name']}' ({preset['desc']})")
         return
 
@@ -138,7 +238,9 @@ def run_cli(args: argparse.Namespace) -> None:
             print("[-] Error: No hardware backlight device detected.")
             sys.exit(1)
         target_pct = min(MAX_HW_BACKLIGHT, hw_devices[0]["percent"] + args.hw_inc)
-        HardwareBacklightManager.set_backlight_percent(target_pct)
+        if not HardwareBacklightManager.set_backlight_percent(target_pct):
+            print("[-] Error: Failed to increase hardware backlight.")
+            sys.exit(1)
         print(f"[✓] Increased hardware backlight to {target_pct}%")
         modified = True
 
@@ -147,7 +249,9 @@ def run_cli(args: argparse.Namespace) -> None:
             print("[-] Error: No hardware backlight device detected.")
             sys.exit(1)
         target_pct = max(MIN_HW_BACKLIGHT, hw_devices[0]["percent"] - args.hw_dec)
-        HardwareBacklightManager.set_backlight_percent(target_pct)
+        if not HardwareBacklightManager.set_backlight_percent(target_pct):
+            print("[-] Error: Failed to decrease hardware backlight.")
+            sys.exit(1)
         print(f"[✓] Decreased hardware backlight to {target_pct}%")
         modified = True
 
@@ -160,7 +264,10 @@ def run_cli(args: argparse.Namespace) -> None:
     if args.set is not None:
         val = max(10, min(150, args.set)) / 100.0
         for disp in target_displays:
-            DisplayManager.apply_display_settings(disp["name"], val, disp["gamma"])
+            if not DisplayManager.apply_display_settings(disp["name"], val, disp["gamma"]):
+                print(f"[-] Error: Failed to set brightness on {disp['name']}.")
+                sys.exit(1)
+            disp["brightness"] = val
             print(f"[✓] Set {disp['name']} software brightness to {round(val * 100)}%")
         modified = True
 
@@ -168,7 +275,10 @@ def run_cli(args: argparse.Namespace) -> None:
         delta = args.inc / 100.0
         for disp in target_displays:
             new_val = max(MIN_SOFTWARE_BRIGHTNESS, min(MAX_SOFTWARE_BRIGHTNESS, disp["brightness"] + delta))
-            DisplayManager.apply_display_settings(disp["name"], new_val, disp["gamma"])
+            if not DisplayManager.apply_display_settings(disp["name"], new_val, disp["gamma"]):
+                print(f"[-] Error: Failed to increase brightness on {disp['name']}.")
+                sys.exit(1)
+            disp["brightness"] = new_val
             print(f"[✓] Increased {disp['name']} brightness: {round(new_val * 100)}%")
         modified = True
 
@@ -176,7 +286,10 @@ def run_cli(args: argparse.Namespace) -> None:
         delta = args.dec / 100.0
         for disp in target_displays:
             new_val = max(MIN_SOFTWARE_BRIGHTNESS, min(MAX_SOFTWARE_BRIGHTNESS, disp["brightness"] - delta))
-            DisplayManager.apply_display_settings(disp["name"], new_val, disp["gamma"])
+            if not DisplayManager.apply_display_settings(disp["name"], new_val, disp["gamma"]):
+                print(f"[-] Error: Failed to decrease brightness on {disp['name']}.")
+                sys.exit(1)
+            disp["brightness"] = new_val
             print(f"[✓] Decreased {disp['name']} brightness: {round(new_val * 100)}%")
         modified = True
 
@@ -184,7 +297,10 @@ def run_cli(args: argparse.Namespace) -> None:
         w_val = max(0, min(100, args.warmth))
         r, g, b = WarmthEngine.warmth_to_rgb(w_val)
         for disp in target_displays:
-            DisplayManager.apply_display_settings(disp["name"], disp["brightness"], (r, g, b))
+            if not DisplayManager.apply_display_settings(disp["name"], disp["brightness"], (r, g, b)):
+                print(f"[-] Error: Failed to set warmth on {disp['name']}.")
+                sys.exit(1)
+            disp["gamma"] = [r, g, b]
             print(f"[✓] Set {disp['name']} warmth to {w_val}% (RGB Gamma: {r}:{g}:{b})")
         modified = True
 
