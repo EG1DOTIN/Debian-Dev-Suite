@@ -381,9 +381,44 @@ MODULES_CONFIG: List[Dict[str, Any]] = [
         "start_cmd": [
             "bash",
             "-c",
-            "if [ -x \"$HOME/.local/bin/run-llama-server\" ]; then nohup \"$HOME/.local/bin/run-llama-server\" >/dev/null 2>&1 & elif command -v run-llama-server >/dev/null 2>&1; then nohup run-llama-server >/dev/null 2>&1 & else echo 'run-llama-server not found'; exit 1; fi",
+            "if [ -x \"$HOME/.local/bin/run-llama-server\" ]; then nohup \"$HOME/.local/bin/run-llama-server\" >/dev/null 2>&1 & "
+            "elif [ -x \"$HOME/llama-bin/run-llama-server\" ]; then nohup \"$HOME/llama-bin/run-llama-server\" >/dev/null 2>&1 & "
+            "elif command -v run-llama-server >/dev/null 2>&1; then nohup run-llama-server >/dev/null 2>&1 & "
+            "else echo 'run-llama-server not found'; exit 1; fi",
         ],
-        "stop_cmd": ["pkill", "-x", "llama-server"],
+        "stop_cmd": [
+            "python3",
+            "-c",
+            "import os, pathlib, signal, time\n"
+            "me = os.getpid()\n"
+            "def find_pids():\n"
+            "    pids = []\n"
+            "    for p in pathlib.Path('/proc').iterdir():\n"
+            "        if not p.name.isdigit() or int(p.name) == me:\n"
+            "            continue\n"
+            "        try:\n"
+            "            comm = (p / 'comm').read_text(errors='ignore').strip()\n"
+            "            exe = os.readlink(p / 'exe') if (p / 'exe').exists() else ''\n"
+            "            if comm == 'llama-server' or exe.endswith('/llama-server'):\n"
+            "                pids.append(int(p.name))\n"
+            "        except OSError:\n"
+            "            pass\n"
+            "    return pids\n"
+            "pids = find_pids()\n"
+            "if not pids:\n"
+            "    print('[INFO] llama-server is not currently running.')\n"
+            "else:\n"
+            "    for pid in pids:\n"
+            "        try: os.kill(pid, signal.SIGTERM)\n"
+            "        except OSError: pass\n"
+            "    for _ in range(10):\n"
+            "        if not find_pids(): break\n"
+            "        time.sleep(0.2)\n"
+            "    for pid in find_pids():\n"
+            "        try: os.kill(pid, signal.SIGKILL)\n"
+            "        except OSError: pass\n"
+            "    print(f'[OK] Stopped llama-server (PID: {pids}).')",
+        ],
         "install_guide": "Builds high-performance llama.cpp C/C++ engine tailored to host CPU flags (AVX2/AVX-512) and GPU drivers (Vulkan/CUDA). Creates 'run-llama-server' launcher bound to 127.0.0.1:8080.",
         "uninstall_guide": "Removes compiled binaries and launchers from ~/.local/bin.",
         "upstream_components": [

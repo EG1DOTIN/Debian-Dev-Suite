@@ -117,10 +117,13 @@ class ModuleDetector:
         alt_bin = USER_HOME / ".local" / "share" / "dev-setups" / "llama-cpp" / "build" / "bin" / "llama-cli"
         srv_bin = USER_HOME / "llama-bin" / "llama-server"
         run_srv = USER_HOME / ".local" / "bin" / "run-llama-server"
+        alt_run_srv = USER_HOME / "llama-bin" / "run-llama-server"
         has_bin = (
             (cli_bin.is_file() and os.access(cli_bin, os.X_OK))
             or (alt_bin.is_file() and os.access(alt_bin, os.X_OK))
             or (srv_bin.is_file() and os.access(srv_bin, os.X_OK))
+            or (run_srv.is_file() and os.access(run_srv, os.X_OK))
+            or (alt_run_srv.is_file() and os.access(alt_run_srv, os.X_OK))
         )
         if not has_bin:
             return STATUS_NOT_INSTALLED, "Not installed"
@@ -143,9 +146,7 @@ class ModuleDetector:
 
         if server_running:
             return STATUS_INSTALLED, f"Server running on 127.0.0.1:8080 ({model_count} .gguf models)"
-        if run_srv.is_file() or shutil.which("run-llama-server"):
-            return STATUS_STOPPED, f"Installed, server stopped ({model_count} .gguf models)"
-        return STATUS_INSTALLED, f"Installed ({model_count} .gguf models)"
+        return STATUS_STOPPED, f"Installed, server stopped ({model_count} .gguf models)"
 
     @staticmethod
     def check_llama_cpp_legacy() -> Tuple[str, str]:
