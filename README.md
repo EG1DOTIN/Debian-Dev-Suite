@@ -1,4 +1,6 @@
-# Debian Dev Suite [![Version](https://img.shields.io/badge/version-v1.4.1-0284c7.svg?style=flat-square)](VERSION) [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg?style=flat-square)](LICENSE) [![Telemetry: 0](https://img.shields.io/badge/telemetry-0%20(zero)-emerald.svg?style=flat-square)](#) [![Platform](https://img.shields.io/badge/platform-Debian%20%7C%20MX%20Linux%20%7C%20antiX-crimson.svg?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/version-v1.4.1-0284c7.svg?style=flat-square)](VERSION) [![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg?style=flat-square)](LICENSE) [![Telemetry: 0](https://img.shields.io/badge/telemetry-0%20(zero)-emerald.svg?style=flat-square)](#) [![Platform](https://img.shields.io/badge/platform-Debian%20%7C%20MX%20Linux%20%7C%20antiX-crimson.svg?style=flat-square)](#)
+
+# <img src="debian-dev-suite.png" alt="Debian Dev Suite Logo" width="48" height="48" align="absmiddle" /> Debian Dev Suite
 
 > **Current Release:** `v1.4.1` • Single Source of Truth: [`VERSION`](VERSION) • [v1.4.1 Release Summary](docs/release-v1.4.1-summary.md) • [v1.4.0 Release Summary](docs/release-v1.4.0-summary.md) • [v1.3.1 Release Summary](docs/release-v1.3.1-summary.md) • [v1.3.0 Release Summary](docs/release-v1.3.0-summary.md) • [v1.2.0 Release Summary](docs/release-v1.2.0-summary.md) • [v1.1.0 Fixes](docs/bug-fixes-and-enhanecments.md)
 
