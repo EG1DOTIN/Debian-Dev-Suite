@@ -1,8 +1,4 @@
-<p align="center">
-  <img src="debian-dev-suite.png" alt="Debian Dev Suite Manager Icon" width="96" height="96" />
-</p>
-
-# Setup-GUI-Manager — Visual Control Center & Setup Orchestrator
+# <img src="debian-dev-suite.png" alt="Debian Dev Suite Manager Icon" width="40" height="40" align="absmiddle" /> Setup-GUI-Manager — Visual Control Center & Setup Orchestrator
 
 Part of the **[Debian Dev Suite](https://github.com/)**.
 
