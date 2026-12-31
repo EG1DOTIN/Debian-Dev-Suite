@@ -128,3 +128,9 @@ Launch the VirtualBox GUI as your regular user:
 ```bash
 VirtualBox &
 ```
+
+---
+
+## Troubleshooting
+
+For common runtime and driver errors—including `Kernel driver not installed (rc=-1908)`, Secure Boot MOK signing mismatches, pending kernel upgrades, orphaned `/opt/VirtualBox` `systemd` units, and udev permission resets after `/sbin/vboxconfig`—see [TROUBLESHOOTING.md](./TROUBLESHOOTING.md).
